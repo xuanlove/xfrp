@@ -1,0 +1,45 @@
+# XFrp Queue Worker systemd 服务单元
+#
+# 安装：
+#   1. 修改下方 web 路径与运行用户
+#   2. sudo cp xfrp-queue-work.service /etc/systemd/system/
+#   3. sudo systemctl daemon-reload
+#   4. sudo systemctl enable --now xfrp-queue-work
+#   5. 查看日志: journalctl -u xfrp:queue-work -f
+#
+# 多 Worker 并行（可选，DB 行锁保证任务不被重复消费）：
+#   复制为 xfrp-queue-work@.service，将 Instance=%i 传入 --queue，
+#   然后 systemctl enable --now xfrp-queue-work@1 xfrp-queue-work@2
+
+[Unit]
+Description=XFrp Queue Worker (async jobs)
+After=network.target mysql.service mariadb.service
+# SQLite 部署改为：
+# After=network.target
+
+[Service]
+Type=simple
+# 运行用户（需对 web/runtime 有写权限）
+User=www-data
+Group=www-data
+# XFrp web 根目录（按实际路径修改）
+WorkingDirectory=/var/www/xfrp/web
+ExecStart=/usr/bin/php think xfrp:queue-work --sleep=3 --memory=256
+Restart=always
+RestartSec=5
+
+# 崩溃重启前先停止以释放 DB 连接
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# 输出重定向到 journal
+StandardOutput=journal
+StandardError=journal
+
+# 基础加固
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/var/www/xfrp/web/runtime
+
+[Install]
+WantedBy=multi-user.target

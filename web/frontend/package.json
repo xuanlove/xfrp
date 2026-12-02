@@ -1,0 +1,43 @@
+{
+  "name": "xfrp-admin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:public": "vite --config vite.public.config.ts",
+    "build": "run-p type-check build-only",
+    "build:public": "vite build --config vite.public.config.ts && node -e \"const fs=require('fs');const p='../public/public.html';const i='../public/index.html';if(fs.existsSync(i))fs.unlinkSync(i);if(fs.existsSync(p))fs.renameSync(p,i);console.log('Renamed public.html -> index.html');\"",
+    "build:all": "run-s build build:public",
+    "preview": "vite preview",
+    "build-only": "vite build",
+    "type-check": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.1",
+    "@iarna/toml": "^2.2.5",
+    "@types/qrcode": "^1.5.6",
+    "echarts": "^5.6.0",
+    "element-plus": "^2.13.0",
+    "pinia": "^3.0.3",
+    "qrcode": "^1.5.4",
+    "vue": "^3.5.26",
+    "vue-echarts": "^7.0.3",
+    "vue-router": "^4.6.4"
+  },
+  "devDependencies": {
+    "@types/node": "24",
+    "@vitejs/plugin-vue": "^6.0.3",
+    "@vue/tsconfig": "^0.8.1",
+    "npm-run-all": "^4.1.5",
+    "sass": "^1.97.2",
+    "terser": "^5.44.1",
+    "typescript": "^5.9.3",
+    "unplugin-auto-import": "^0.17.5",
+    "unplugin-element-plus": "^0.11.2",
+    "unplugin-vue-components": "^0.26.0",
+    "vite": "^7.3.0",
+    "vite-svg-loader": "^5.1.0",
+    "vue-tsc": "^3.2.2"
+  }
+}

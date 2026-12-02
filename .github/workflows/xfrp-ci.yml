@@ -1,0 +1,230 @@
+name: XFrp CI and release draft
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: Create a release draft from the selected version tag
+        type: boolean
+        default: false
+permissions:
+  contents: read
+
+jobs:
+  go:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: frp
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: frp/go.mod
+          cache-dependency-path: frp/go.sum
+      - run: go test -tags noweb ./assets/... ./client/... ./server/... ./pkg/... ./cmd/...
+      - if: runner.os == 'Linux'
+        run: go test -race -tags noweb ./server/... ./client/...
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: frp/go.mod
+          cache-dependency-path: frp/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            frp/web/package-lock.json
+            web/frontend/package-lock.json
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: curl, mbstring, openssl, pdo_sqlite, sqlite3
+          coverage: none
+          tools: composer:v2
+      - run: composer install --no-interaction --prefer-dist
+        working-directory: web
+      - run: php vendor/bin/phpunit --do-not-cache-result
+        working-directory: web
+      - run: npm --prefix web/frontend ci
+      - run: node --experimental-strip-types --test web/frontend/tests/nodeConfig.test.mjs
+      - run: npm --prefix web/frontend run build:all
+      - run: npm --prefix frp/web ci
+      - run: npm --prefix frp/web run build --workspaces --if-present
+      - run: make -C frp build
+      - run: bash -n web/public/install.sh
+      - run: python3 web/tests/xfrp_smoke.py
+      - run: make -C frp e2e
+        env:
+          CONCURRENCY: '4'
+      - run: make -C frp e2e-compatibility-floor
+      - name: Record tested revision and artifact digests
+        run: |
+          {
+            printf 'revision=%s\n' "$GITHUB_SHA"
+            go version
+            node --version
+            php --version
+            sha256sum frp/bin/frpc frp/bin/frps web/public/install.php web/public/install.sh
+            sha256sum frp/dockerfiles/Dockerfile-for-frpc frp/dockerfiles/Dockerfile-for-frps
+            find web/public -type f \( -name '*.js' -o -name '*.css' -o -name 'index.html' \) -print0 |
+              sort -z | xargs -0 -r sha256sum
+          } > frp/bin/xfrp-build-manifest.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frp-linux-amd64
+          path: |
+            frp/bin/frpc
+            frp/bin/frps
+            frp/bin/xfrp-build-manifest.txt
+          if-no-files-found: error
+
+  mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: xfrp-ci-fixture
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "mysqladmin ping --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: curl, mbstring, openssl, pdo_mysql, zlib
+          coverage: none
+          tools: composer:v2
+      - name: Install MySQL client if needed
+        run: |
+          if ! command -v mysql || ! command -v mysqldump; then
+            sudo apt-get update
+            sudo apt-get install -y mysql-client
+          fi
+      - run: composer install --no-interaction --prefer-dist
+        working-directory: web
+      - run: python3 web/tests/mysql_smoke.py
+        env:
+          XFRP_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          XFRP_TEST_MYSQL_PASSWORD: xfrp-ci-fixture
+
+  windows-integration:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: frp/go.mod
+          cache-dependency-path: frp/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: curl, mbstring, openssl, pdo_sqlite, sqlite3
+          coverage: none
+          tools: composer:v2
+      - run: composer install --no-interaction --prefer-dist
+        working-directory: web
+      - name: Build the Windows test binaries
+        working-directory: frp
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go build -mod=readonly -trimpath -tags 'frps,noweb' -o bin/frps.exe ./cmd/frps
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -mod=readonly -trimpath -tags 'frpc,noweb' -o bin/frpc.exe ./cmd/frpc
+      - name: Test Windows control-plane restarts and recovery
+        run: |
+          if (-not (Get-Command openssl.exe -ErrorAction SilentlyContinue)) {
+            $env:Path = "$env:ProgramFiles\Git\usr\bin;$env:Path"
+          }
+          openssl version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python web/tests/xfrp_smoke.py
+      - name: Test Windows proxy and Dashboard API paths
+        working-directory: frp
+        run: |
+          $frpc = (Resolve-Path bin/frpc.exe).Path
+          $frps = (Resolve-Path bin/frps.exe).Path
+          go test -tags noweb -count=1 -timeout 6m ./test/e2e -args '-ginkgo.focus=\[Feature: (WireProtocol|ClientManage|Store)\]' "-frpc-path=$frpc" "-frps-path=$frps"
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref_type == 'tag'
+    needs: [go, integration, mysql, windows-integration]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: frp/go.mod
+          cache-dependency-path: frp/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: sh package.sh
+        working-directory: frp
+      - name: Create draft in this repository
+        working-directory: frp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(./bin/frps --version)"
+          gh release create "$GITHUB_REF_NAME" release/packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes
+
+  images:
+    if: github.event_name == 'release'
+    needs: [go, integration, mysql, windows-integration]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+      contents: read
+    strategy:
+      matrix:
+        binary: [frpc, frps]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Resolve current repository image
+        id: image
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]
+          echo "tag=ghcr.io/${GITHUB_REPOSITORY,,}/$BINARY:$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v7
+        with:
+          context: frp
+          file: frp/dockerfiles/Dockerfile-for-${{ matrix.binary }}
+          platforms: linux/amd64,linux/arm/v7,linux/arm64,linux/ppc64le
+          push: true
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          tags: ${{ steps.image.outputs.tag }}

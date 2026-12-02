@@ -1,0 +1,25 @@
+# XFrp 全量定时任务清单（路径按实际部署修改）
+# php 与 cd 路径示例：/var/www/xfrp/web
+
+# === 巡检类（必填，否则节点状态不自动刷新） ===
+*/5 * * * *  cd /var/www/xfrp/web && php think xfrp:node-monitor            # 自营节点健康巡检
+*/5 * * * *  cd /var/www/xfrp/web && php think xfrp:public-node-monitor    # 公共节点健康巡检
+
+# === Dashboard Token 自动刷新（启用 token_refresh_hours 时必填） ===
+*/5 * * * *  cd /var/www/xfrp/web && php think xfrp:token-refresh
+
+# === AI 自动审核（仅 ai_auto_apply=1 时生效） ===
+*/10 * * * * cd /var/www/xfrp/web && php think xfrp:ai-audit
+
+# === 数据保留清理（推荐每日一次；保留期在系统设置中调整） ===
+30 3 * * *   cd /var/www/xfrp/web && php think xfrp:cleanup
+
+# === 数据库备份（推荐每日一次，保留最近 7 份） ===
+0 4 * * *    cd /var/www/xfrp/web && php think xfrp:backup --keep=7
+
+# === 环境自检（可选：结果写入 cron 邮件 / 日志） ===
+# 0 6 * * *  cd /var/www/xfrp/web && php think xfrp:doctor >> runtime/doctor.log 2>&1
+
+# === Queue Worker 常驻进程（不算定时任务，见 deploy/README.md 守护配置） ===
+# systemd:  systemctl enable --now xfrp-queue-work
+# supervisor: 见 deploy/xfrp-queue-work.conf

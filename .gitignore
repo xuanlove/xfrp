@@ -19,5 +19,6 @@ __pycache__/
 /web/public/index.html
 /web/public/static/public/
 /web/web.zip
+/web/.travis.yml
 /.verification-*/
 /xfrp-audit-delivery/

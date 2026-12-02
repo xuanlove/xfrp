@@ -1,0 +1,15 @@
+version: 2
+project_name: frp
+builds:
+  - skip: true
+checksum:
+  name_template: '{{ .ProjectName }}_sha256_checksums.txt'
+  algorithm: sha256
+  extra_files:
+    - glob: ./release/packages/*.tar.gz
+    - glob: ./release/packages/*.zip
+release:
+  draft: true
+  extra_files:
+    - glob: ./release/packages/*.tar.gz
+    - glob: ./release/packages/*.zip

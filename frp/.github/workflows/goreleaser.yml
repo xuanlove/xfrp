@@ -1,0 +1,28 @@
+name: Standalone frp release draft
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: sh package.sh
+      - run: make gotest
+      - name: Create draft in this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(./bin/frps --version)"
+          gh release create "$GITHUB_REF_NAME" release/packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes

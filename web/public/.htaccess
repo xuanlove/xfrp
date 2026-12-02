@@ -1,0 +1,38 @@
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # ----------------------------------------------------------
+  # /admin/ 路由分流：区分 API 请求与 SPA 页面请求
+  # ----------------------------------------------------------
+  # 注意：不使用 %{REQUEST_URI} ^/admin 判断，因为子目录部署时
+  #       REQUEST_URI 为 /thinkphp/public/admin/... 导致无法匹配。
+  #       RewriteRule ^admin 已能匹配当前目录下的相对路径。
+  # ----------------------------------------------------------
+  # API 请求特征（满足任一即转发到 ThinkPHP）：
+  #   1. 请求方法为 POST/PUT/DELETE/PATCH/OPTIONS
+  #   2. 带 Authorization 头（已登录用户 GET 请求）
+  #   3. Content-Type 包含 application/json
+  #   4. Accept 包含 application/json（API 客户端 GET 请求）
+  # 其余 GET 请求（浏览器导航）返回 admin/index.html（SPA 入口）
+  # ----------------------------------------------------------
+  RewriteCond %{REQUEST_METHOD} ^(POST|PUT|DELETE|PATCH|OPTIONS)$ [NC,OR]
+  RewriteCond %{HTTP:Authorization} !^$ [OR]
+  RewriteCond %{HTTP:Content-Type} application/json [NC,OR]
+  RewriteCond %{HTTP:Accept} application/json [NC]
+  RewriteRule ^admin(/.*)?$ index.php/$0 [QSA,PT,L]
+
+  # /admin/ 下的 SPA 页面请求回退到 admin/index.html
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^admin(/.*)?$ admin/index.html [QSA,L]
+
+  # /api/ 下的路由交给 ThinkPHP 处理
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^api(/.*)?$ index.php/$0 [QSA,PT,L]
+
+  # 其他不存在的文件/目录回退到前台 SPA（index.html）
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^ index.html [QSA,L]
+</IfModule>
