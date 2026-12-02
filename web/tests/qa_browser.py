@@ -19,7 +19,7 @@ import time
 import traceback
 from urllib.parse import urlsplit
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error as BrowserError, expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 SMOKE = runpy.run_path(str(ROOT / "web/tests/xfrp_smoke.py"))
@@ -28,6 +28,7 @@ ADMIN_PASSWORD = "smoke-admin-password"
 MEMBER_PASSWORD = "Fixture-Web-2026!"
 RESULTS = []
 STATE = {}
+DIAGNOSTICS = []
 
 
 def url_is(path):
@@ -42,9 +43,12 @@ def run(case_id, title, check, needs=()):
             detail = check()
             result = dict(id=case_id, title=title, result="pass", detail=detail or "")
         except Exception as error:
+            frames = traceback.extract_tb(error.__traceback__)
+            local_frames = [f for f in frames if f.filename.endswith("qa_browser.py") and f.name != "run"]
+            frame = local_frames[-1] if local_frames else frames[-1]
             parts = [str(error).strip().splitlines()[0] if str(error).strip() else "",
-                     f"line {traceback.extract_tb(error.__traceback__)[-1].lineno}"]
-            debug = str(error).splitlines()[1:4]
+                     f"{frame.name}:{frame.lineno} {frame.line or ''}"]
+            debug = str(error).splitlines()[1:6]
             result = dict(id=case_id, title=title, result="fail",
                           detail=f"{type(error).__name__}: " + " ".join(parts + debug))
     RESULTS.append(result)
@@ -106,6 +110,9 @@ def exercise(browser, tmp, stack):
     database = SMOKE["seed_site"](site, dashboard, bind)
     shutil.copytree(ROOT / "web/public", site / "public", dirs_exist_ok=True)
     make_site(installer)
+    shutil.copyfile(ROOT / "web/think", site / "think")
+    for name in ("extend","route"):
+        shutil.copytree(ROOT/"web"/name,site/name)
     marker = "qa-production-failure-marker"
     with (site / "app/api/route/app.php").open("a", encoding="utf-8") as route:
         route.write("\nRoute::get('qa-production-fixture', static function () { throw new \\RuntimeException('" + marker + "'); });\n")
@@ -149,6 +156,7 @@ serverAddr = "127.0.0.1"
 serverPort = {bind}
 auth.token = "smoke-proxy-token"
 transport.tls.trustedCaFile = {json.dumps(str(cert))}
+loginFailExit = false
 webServer.addr = "127.0.0.1"
 webServer.port = {client_dash}
 webServer.user = "qa-client"
@@ -160,26 +168,40 @@ localIP = "127.0.0.1"
 localPort = {local}
 remotePort = {target}
 """)
-    for name, args in (
-        ("origin", [sys.executable, "-m", "http.server", str(local), "--bind", "127.0.0.1", "--directory", str(site/"public")]),
-        ("frps", [str(ROOT/"frp/bin/frps"), "-c", str(server_config)]),
-        ("frpc", [str(ROOT/"frp/bin/frpc"), "-c", str(client_config)]),
-    ):
-        stack.enter_context(SMOKE["process"](tmp / f"{name}.log", args, tmp))
+    def start(name, args):
+        return stack.enter_context(SMOKE["process"](tmp / f"{name}.log", args, tmp))
+    start("origin", [sys.executable, "-m", "http.server", str(local), "--bind", "127.0.0.1", "--directory", str(site/"public")])
+    start("frps", [str(ROOT/"frp/bin/frps"), "-c", str(server_config)])
+    import urllib.request
+    def dashboard_ready():
+        with urllib.request.urlopen(dash_url+"/healthz", timeout=2) as response:
+            return response.status==200
+    SMOKE["eventually"](dashboard_ready,"frps Dashboard readiness")
+    start("frpc", [str(ROOT/"frp/bin/frpc"), "-c", str(client_config)])
+
+    def wire_page(page):
+        page.set_default_timeout(9500)
+        page.on("pageerror", lambda e: DIAGNOSTICS.append(("page",urlsplit(page.url).path,str(e)[:200])))
+        page.on("response", lambda r: DIAGNOSTICS.append(("asset",urlsplit(r.url).path,r.status))
+                if r.status >= 400 and r.request.resource_type in {"script","stylesheet","document"} else None)
+        page.on("console", lambda m: DIAGNOSTICS.append(("console",urlsplit(page.url).path,m.text[:200]))
+                if m.type == "error" else None)
 
     pctx = browser.new_context()
+    pctx.on("page",wire_page)
     admin = pctx.new_page()
     ctx = browser.new_context()
+    ctx.on("page",wire_page)
     guest = ctx.new_page()
 
     def open_app():
         SMOKE["eventually"](lambda: request(ctx.request,base,"/api/auth/settings"), "public settings")
         guest.goto(base + "/")
-        expect(guest.get_by_role("heading", level=1)).to_be_visible()
+        expect(guest.get_by_role("heading", level=1)).to_be_visible(timeout=10000)
         guest.get_by_role("button", name="搜索", exact=True).click()
         guest.get_by_role("button", name="重置", exact=True).click()
-        guest.goto(base + "/install")
-        expect(guest.get_by_role("heading", level=1)).to_be_visible()
+        guest.get_by_role("link",name="安装",exact=True).first.click()
+        expect(guest.get_by_role("heading", level=1)).to_be_visible(timeout=10000)
         return "catalog search, reset and installation guide"
 
     def install():
@@ -334,7 +356,7 @@ remotePort = {target}
             expect(page.get_by_text("qa-browser-proxy",exact=True).first).to_be_visible()
             page.get_by_role("link",name="Visitors",exact=True).click()
             expect(page).to_have_url(re.compile("#/visitors"))
-            page.get_by_role("link",name=re.compile("Quick Config",re.I)).click()
+            page.get_by_role("link",name="XFrp 一键配置",exact=True).click()
             expect(page).to_have_url(re.compile("#/quick-config"))
         finally:
             c.close()
@@ -342,7 +364,10 @@ remotePort = {target}
 
     def proxy():
         def transferred():
-            response=ctx.request.get(f"http://127.0.0.1:{target}/robots.txt",timeout=3000)
+            try:
+                response=ctx.request.get(f"http://127.0.0.1:{target}/robots.txt",timeout=3000)
+            except BrowserError:
+                return False
             return response.status==200 and b"User-agent" in response.body()
         SMOKE["eventually"](transferred,"TLS tunnel with HTTP payload")
         return "isolated origin reached through frps and frpc TLS tunnel"
@@ -428,7 +453,7 @@ remotePort = {target}
     def backup():
         folder=tmp/"backup"
         output=subprocess.run([*PHP,"think","xfrp:backup",f"--out={folder}"],cwd=site,capture_output=True,timeout=30)
-        assert output.returncode==0
+        assert output.returncode==0, "SQLite backup command failed: " + (output.stdout+output.stderr).decode("utf-8",errors="replace")[-280:]
         files=list(folder.glob("*.sqlite"))
         assert len(files)==1
         with contextlib.closing(sqlite3.connect(files[0])) as db:
@@ -454,7 +479,7 @@ remotePort = {target}
 
     run("UI01","Public catalog, search and guide",open_app)
     run("UI02","Browser SQLite installation wizard",install)
-    run("UI03","Admin sign-in, redirect and session cookie",authn,("UI01",))
+    run("UI03","Admin sign-in, redirect and session cookie",authn)
     run("UI04","Node list search and reset",dashboard,("UI03",))
     run("UI05","Create viewer in user-management dialog",users,("UI03",))
     run("UI06","Viewer navigation and role enforcement",rbac,("UI05",))
@@ -475,6 +500,8 @@ remotePort = {target}
     run("UI21","SQLite backup and independent restore check",backup)
     run("UI22","Logout and unauthenticated route redirect",logout,("UI03",))
     run("UI23","Mobile-width public catalog",mobile)
+    run("UI24","Unauthenticated community submission is rejected",lambda:
+        request(browser.new_context().request,base,"/api/public/nodes/submit","POST",{"name":"guest-fixture"},401) and "")
 
 
 def main():
@@ -483,7 +510,19 @@ def main():
             with sync_playwright() as playwright, contextlib.ExitStack() as stack:
                 browser = playwright.chromium.launch()
                 stack.callback(browser.close)
-                exercise(browser, Path(directory), stack)
+                try:
+                    exercise(browser, Path(directory), stack)
+                finally:
+                    for line in DIAGNOSTICS[-22:]:
+                        print("QA_BROWSER " + json.dumps(line, ensure_ascii=False))
+                    if not RESULTS or any(item["result"] == "fail" for item in RESULTS):
+                        for p in sorted(Path(directory).glob("*.log")):
+                            raw = p.read_text(encoding="utf-8",errors="replace").splitlines()
+                            important = [line for line in raw if any(
+                                keyword in line.lower() for keyword in ("error","failed","warn","listen","login","404","500","302","proxy")
+                            )]
+                            for line in important[-8:]:
+                                print("QA_SERVICE " + p.name + " " + line[:300])
     finally:
         counts = {status: sum(r["result"] == status for r in RESULTS)
                   for status in ("pass","fail","blocked")}
