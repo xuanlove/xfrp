@@ -1,0 +1,54 @@
+name: XFrp Chromium functional QA
+on:
+  push:
+    branches: [qa/main-full-functional-20261203]
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  chromium:
+    if: github.head_ref == 'qa/main-full-functional-20261203' || github.ref == 'refs/heads/qa/main-full-functional-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: frp/go.mod
+          cache-dependency-path: frp/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            frp/web/package-lock.json
+            web/frontend/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: curl, fileinfo, gd, mbstring, openssl, pdo_sqlite, sqlite3, zlib
+          coverage: none
+          tools: composer:v2
+      - run: composer install --no-interaction --prefer-dist
+        working-directory: web
+      - run: npm --prefix web/frontend ci
+      - run: npm --prefix web/frontend run build:all
+      - run: npm --prefix frp/web ci
+      - run: npm --prefix frp/web run build --workspaces --if-present
+      - run: make -C frp build
+      - run: pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Exercise complete user journeys in Chromium
+        run: python -u web/tests/qa_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xfrp-browser-functional-qa
+          path: xfrp-browser-qa.json
+          if-no-files-found: ignore
