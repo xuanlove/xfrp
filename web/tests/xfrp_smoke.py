@@ -163,10 +163,7 @@ def seed_site(site, dashboard_port, bind_port):
                 shutil.copy2(web / name / file, site / name / file)
         else:
             shutil.copytree(web / name, site / name)
-    if os.name == "nt":
-        shutil.copytree(web / "vendor", site / "vendor")
-    else:
-        (site / "vendor").symlink_to(web / "vendor", target_is_directory=True)
+    shutil.copytree(web / "vendor", site / "vendor")
     (site / "database").mkdir()
     (site / "database/.installed.lock").touch()
     (site / ".env").write_text(

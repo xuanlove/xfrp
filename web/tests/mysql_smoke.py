@@ -113,7 +113,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="xfrp-mysql-") as directory:
             site = Path(directory)
             for name in ("app", "config", "vendor", "extend"):
-                (site / name).symlink_to(WEB / name, target_is_directory=True)
+                shutil.copytree(WEB / name, site / name)
             (site / "database").mkdir()
             for name in ("install.sql", "install.sqlite.sql"):
                 shutil.copy2(WEB / "database" / name, site / "database" / name)
@@ -127,7 +127,13 @@ def main():
             (site / "worker-fixture.php").write_text(WORKER, encoding="utf-8")
 
             def php(*args):
-                return subprocess.check_output(["php", *args], cwd=site, env=env, text=True).strip()
+                completed = subprocess.run(
+                    ["php", *args], cwd=site, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+                )
+                if completed.returncode:
+                    output = completed.stdout.replace(password, "[redacted]") if password else completed.stdout
+                    raise RuntimeError(f"php {' '.join(args)} failed ({completed.returncode}):\n{output}")
+                return completed.stdout.strip()
 
             print(php("install-fixture.php"))
             sql("ALTER TABLE xfrp_users DROP COLUMN totp_secret", schema)
