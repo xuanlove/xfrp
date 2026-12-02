@@ -1,0 +1,23 @@
+# Local environment, data, and dependencies
+.env
+.env.*
+!.example.env
+node_modules/
+vendor/
+runtime/
+.phpunit.cache/
+__pycache__/
+/web/database/*
+!/web/database/install.sql
+!/web/database/install.sqlite.sql
+
+# Builds and local verification
+/frp/bin/
+/frp/release/
+/frp/web/*/dist/
+/web/public/admin/
+/web/public/index.html
+/web/public/static/public/
+/web/web.zip
+/.verification-*/
+/xfrp-audit-delivery/
