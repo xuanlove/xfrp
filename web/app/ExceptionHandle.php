@@ -24,13 +24,9 @@ class ExceptionHandle extends Handle
         ValidateException::class,
     ];
 
-    protected function isIgnoreReport(Throwable $exception): bool
+    public function report(Throwable $exception): void
     {
-        if ($exception instanceof HttpException && $exception->getStatusCode() >= 500) {
-            return false;
-        }
-
-        return parent::isIgnoreReport($exception);
+        parent::report($exception);
     }
 
     public function render($request, Throwable $e): Response
@@ -49,7 +45,6 @@ class ExceptionHandle extends Handle
         $wantJson = $isApiApp || $request->isAjax() || str_contains((string) $request->header('accept', ''), 'application/json');
 
         if ($wantJson) {
-            $debug = $this->app->isDebug();
             $code = $e->getCode();
             $msg  = $e->getMessage();
             $httpStatus = 500;
@@ -65,11 +60,6 @@ class ExceptionHandle extends Handle
                 $msg = '数据库连接异常，请检查数据库配置';
             }
 
-            if (!$debug && $httpStatus >= 500) {
-                $code = $e instanceof HttpException ? $httpStatus : 1;
-                $msg = '服务器内部错误';
-            }
-
             $data = [
                 'code' => $code ?: 1,
                 'msg'  => $msg ?: '服务器内部错误',
@@ -77,7 +67,7 @@ class ExceptionHandle extends Handle
             ];
 
             // 调试模式下附带异常类名便于排查（不暴露文件路径与堆栈）
-            if ($debug) {
+            if (env('APP_DEBUG')) {
                 $data['_debug'] = [
                     'exception' => get_class($e),
                 ];
