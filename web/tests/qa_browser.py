@@ -79,9 +79,9 @@ def row(page, name):
     return page.locator("tr").filter(has_text=name).first
 
 
-def totp(secret):
+def totp(secret, offset=0):
     key = base64.b32decode(secret + "=" * (-len(secret) % 8))
-    digest = hmac.new(key, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+    digest = hmac.new(key, struct.pack(">Q", int(time.time()) // 30 + offset), hashlib.sha1).digest()
     start = digest[-1] & 15
     return f"{(int.from_bytes(digest[start:start + 4], 'big') & 0x7fffffff) % 1000000:06d}"
 
@@ -443,18 +443,49 @@ remotePort = {target}
         c.on("page",wire_page)
         try:
             page=c.new_page()
-            page.goto(base+"/login")
-            page.get_by_placeholder("用户名",exact=True).fill("qa_member")
-            page.get_by_placeholder("密码",exact=True).fill(MEMBER_PASSWORD)
-            page.get_by_role("button",name="登录",exact=True).click()
+            logout_path="**/admin/auth/logout"
+
+            def sign_in():
+                page.goto(base+"/login")
+                page.get_by_placeholder("用户名",exact=True).fill("qa_member")
+                page.get_by_placeholder("密码",exact=True).fill(MEMBER_PASSWORD)
+                page.get_by_role("button",name="登录",exact=True).click()
+                expect(page.get_by_role("link",name="退出",exact=True)).to_be_visible()
+
+            sign_in()
+            sibling=c.new_page()
+            sibling.goto(base)
+            assert any(cookie["name"]=="xfrp_token" and cookie["httpOnly"] for cookie in c.cookies(base))
+
+            def profile_status():
+                return sibling.evaluate("""async () => (await fetch('/admin/auth/profile', {
+                    headers: {Accept: 'application/json'}, cache: 'no-store'
+                })).status""")
+
+            assert profile_status()==200
+            page.route(logout_path,lambda route: route.fulfill(
+                status=503,json={"code":503,"msg":"QA synthetic logout unavailable"}
+            ))
+            page.get_by_role("link",name="退出",exact=True).click()
+            expect(page.get_by_text("QA synthetic logout unavailable",exact=True)).to_be_visible()
             expect(page.get_by_role("link",name="退出",exact=True)).to_be_visible()
-            request(c.request,base,"/admin/auth/profile")
+            assert profile_status()==200
+            page.unroute(logout_path)
+
             page.get_by_role("link",name="退出",exact=True).click()
             expect(page.get_by_role("link",name="登录",exact=True)).to_be_visible()
-            request(c.request,base,"/admin/auth/profile",status=401)
+            assert profile_status()==401
+            assert not any(cookie["name"]=="xfrp_token" for cookie in c.cookies(base))
+            page.reload()
+            expect(page.get_by_role("link",name="登录",exact=True)).to_be_visible()
+
+            sign_in()
+            request(c.request,base,"/admin/auth/logout","POST",headers=xhr)
+            page.get_by_role("link",name="退出",exact=True).click()
+            expect(page.get_by_role("link",name="登录",exact=True)).to_be_visible()
         finally:
             c.close()
-        return "public sign-out revokes the shared Web session"
+        return "logout failure leaves state for retry; real logout clears cookie across tabs; expired session clears"
 
     def captcha():
         request(pctx.request,base,"/admin/settings","PUT",{"captcha_login":1},headers=xhr)
@@ -499,27 +530,42 @@ remotePort = {target}
     def factor():
         setup=request(ctx.request,base,"/admin/auth/totp/setup")
         secret=setup["secret"]
-        request(ctx.request,base,"/admin/auth/totp/confirm","POST",{"totp_code":totp(secret)},headers=xhr)
+        enrollment=request(ctx.request,base,"/admin/auth/totp/confirm","POST",{"totp_code":totp(secret)},headers=xhr)
         request(pctx.request,base,"/admin/settings","PUT",{"totp_login":1},headers=xhr)
-        fac=browser.new_context()
-        try:
-            page=fac.new_page()
-            login(page,base,"qa_member",MEMBER_PASSWORD)
-            code=page.get_by_placeholder(re.compile("6 位动态验证码"))
-            expect(code).to_be_visible()
-            code.fill(totp(secret))
-            with page.expect_response(lambda r: r.url.endswith("/admin/auth/login/totp") and r.request.method=="POST") as pending:
-                page.get_by_role("button",name=re.compile(r"^验\s*证$")).click()
-            response=pending.value
-            payload=response.json()
-            assert response.ok and payload.get("code")==0, (
-                f"TOTP HTTP {response.status}, application code {payload.get('code')}, message {payload.get('msg')}"
-            )
-            expect(page).to_have_url(url_is("/admin/dashboard"))
-            assert request(fac.request,base,"/admin/auth/profile")["totp_enabled"]
-        finally:
-            fac.close()
-        return "actual second-step form and valid authenticator code"
+
+        def try_factor(first_code, retry_on_error=False):
+            fac=browser.new_context()
+            try:
+                page=fac.new_page()
+                login(page,base,"qa_member",MEMBER_PASSWORD)
+                code=page.get_by_placeholder(re.compile("6 位动态验证码"))
+                expect(code).to_be_visible()
+
+                def verify(value):
+                    code.fill(value)
+                    with page.expect_response(lambda r: r.url.endswith("/admin/auth/login/totp") and r.request.method=="POST") as pending:
+                        page.get_by_role("button",name=re.compile(r"^验\s*证$")).click()
+                    return pending.value
+
+                response=verify(first_code)
+                if retry_on_error:
+                    assert response.status==400 and response.json()["msg"]=="验证码错误", response.status
+                    request(fac.request,base,"/admin/auth/profile",status=401)
+                    response=verify(totp(secret))
+                payload=response.json()
+                assert response.ok and payload.get("code")==0, (
+                    f"TOTP HTTP {response.status}, application code {payload.get('code')}, message {payload.get('msg')}"
+                )
+                expect(page).to_have_url(url_is("/admin/dashboard"))
+                assert request(fac.request,base,"/admin/auth/profile")["totp_enabled"]
+            finally:
+                fac.close()
+
+        valid_nearby={totp(secret,offset) for offset in range(-2,3)}
+        wrong_code=next(f"{value:06d}" for value in range(6) if f"{value:06d}" not in valid_nearby)
+        try_factor(wrong_code,retry_on_error=True)
+        try_factor(enrollment["recovery_codes"][0])
+        return "incorrect code rejected without login; valid dynamic code and recovery code opened dashboard"
 
     def audit():
         admin.goto(base+"/admin/audit-logs")
