@@ -112,17 +112,19 @@ var _ = ginkgo.Describe("[Feature: Client-Server]", func() {
 
 	// wss is special, it needs to be tested separately.
 	// frps only supports ws, so there should be a proxy to terminate TLS before frps.
-	ginkgo.Describe("Protocol wss", func() {
+	ginkgo.It("Protocol wss", func() {
 		wssPort := f.AllocPort()
+		certPath, keyPath, caPath := f.LocalTLSFiles()
 		configures := &generalTestConfigures{
 			clientPrefix: fmt.Sprintf(`
 				[common]
 				server_addr = 127.0.0.1
 				server_port = %d
 				protocol = wss
+				tls_trusted_ca_file = %s
 				log_level = trace
 				login_fail_exit = false
-			`, wssPort),
+			`, wssPort, caPath),
 			// Due to the fact that frps cannot directly accept wss connections, we use the https2http plugin of another frpc to terminate TLS.
 			client2: fmt.Sprintf(`
 				[wss2ws]
@@ -130,11 +132,13 @@ var _ = ginkgo.Describe("[Feature: Client-Server]", func() {
 				remote_port = %d
 				plugin = https2http
 				plugin_local_addr = 127.0.0.1:{{ .%s }}
-			`, wssPort, consts.PortServerName),
+				plugin_crt_path = %s
+				plugin_key_path = %s
+			`, wssPort, consts.PortServerName, certPath, keyPath),
 			testDelay: 10 * time.Second,
 		}
 
-		defineClientServerTest("wss", f, configures)
+		runClientServerTest(f, configures)
 	})
 
 	ginkgo.Describe("Authentication", func() {
@@ -192,11 +196,11 @@ var _ = ginkgo.Describe("[Feature: Client-Server]", func() {
 			caCrtPath = f.WriteTempFile("ca.crt", string(artifacts.CACert))
 			serverCrtPath = f.WriteTempFile("server.crt", string(artifacts.Cert))
 			serverKeyPath = f.WriteTempFile("server.key", string(artifacts.Key))
-			generator.SetCA(artifacts.CACert, artifacts.CAKey)
-			_, err = generator.Generate("127.0.0.1")
+			generator.SetCA(artifacts.CAKey, artifacts.CACert)
+			clientArtifacts, err := generator.Generate("127.0.0.1")
 			framework.ExpectNoError(err)
-			clientCrtPath = f.WriteTempFile("client.crt", string(artifacts.Cert))
-			clientKeyPath = f.WriteTempFile("client.key", string(artifacts.Key))
+			clientCrtPath = f.WriteTempFile("client.crt", string(clientArtifacts.Cert))
+			clientKeyPath = f.WriteTempFile("client.key", string(clientArtifacts.Key))
 		})
 
 		for _, protocol := range supportProtocols {
@@ -218,6 +222,7 @@ var _ = ginkgo.Describe("[Feature: Client-Server]", func() {
 
 			ginkgo.It("mutual authentication: "+tmp, func() {
 				runClientServerTest(f, &generalTestConfigures{
+					clientPrefix: consts.LegacyTrustedClientConfig,
 					server: fmt.Sprintf(`
 						%s
 						tls_cert_file = %s
@@ -249,15 +254,16 @@ var _ = ginkgo.Describe("[Feature: Client-Server]", func() {
 			caCrtPath = f.WriteTempFile("ca.crt", string(artifacts.CACert))
 			serverCrtPath = f.WriteTempFile("server.crt", string(artifacts.Cert))
 			serverKeyPath = f.WriteTempFile("server.key", string(artifacts.Key))
-			generator.SetCA(artifacts.CACert, artifacts.CAKey)
-			_, err = generator.Generate("example.com")
+			generator.SetCA(artifacts.CAKey, artifacts.CACert)
+			clientArtifacts, err := generator.Generate("example.com")
 			framework.ExpectNoError(err)
-			clientCrtPath = f.WriteTempFile("client.crt", string(artifacts.Cert))
-			clientKeyPath = f.WriteTempFile("client.key", string(artifacts.Key))
+			clientCrtPath = f.WriteTempFile("client.crt", string(clientArtifacts.Cert))
+			clientKeyPath = f.WriteTempFile("client.key", string(clientArtifacts.Key))
 		})
 
 		ginkgo.It("mutual authentication", func() {
 			runClientServerTest(f, &generalTestConfigures{
+				clientPrefix: consts.LegacyTrustedClientConfig,
 				server: fmt.Sprintf(`
 				tls_cert_file = %s
 				tls_key_file = %s
@@ -274,6 +280,7 @@ var _ = ginkgo.Describe("[Feature: Client-Server]", func() {
 
 		ginkgo.It("mutual authentication with incorrect server name", func() {
 			runClientServerTest(f, &generalTestConfigures{
+				clientPrefix: consts.LegacyTrustedClientConfig,
 				server: fmt.Sprintf(`
 				tls_cert_file = %s
 				tls_key_file = %s

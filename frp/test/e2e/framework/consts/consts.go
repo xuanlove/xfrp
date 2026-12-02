@@ -41,21 +41,22 @@ log.level = "trace"
 	log_level = trace
 	`
 
-	LegacyDefaultClientConfig = `
+	LegacyTrustedClientConfig = `
 	[common]
 	server_addr = 127.0.0.1
 	server_port = {{ .%s }}
 	login_fail_exit = false
-	tls_insecure_skip_verify = true
 	log_level = trace
 	`
+	LegacyDefaultClientConfig string
 )
 
 func init() {
 	PortServerName = port.GenName("Server")
 	PortClientAdmin = port.GenName("ClientAdmin")
 	LegacyDefaultServerConfig = fmt.Sprintf(LegacyDefaultServerConfig, port.GenName("Server"))
-	LegacyDefaultClientConfig = fmt.Sprintf(LegacyDefaultClientConfig, port.GenName("Server"))
+	LegacyTrustedClientConfig = fmt.Sprintf(LegacyTrustedClientConfig, PortServerName)
+	LegacyDefaultClientConfig = LegacyTrustedClientConfig + "\ntls_insecure_skip_verify = true\n"
 
 	DefaultServerConfig = fmt.Sprintf(DefaultServerConfig, port.GenName("Server"))
 	TrustedClientConfig = fmt.Sprintf(TrustedClientConfig, PortServerName)

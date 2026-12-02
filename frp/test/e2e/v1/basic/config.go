@@ -89,11 +89,14 @@ var _ = ginkgo.Describe("[Feature: Config]", func() {
 
 	ginkgo.Describe("Includes", func() {
 		ginkgo.It("split tcp proxies into different files", func() {
+			certPath, keyPath, caPath := f.LocalTLSFiles()
 			serverPort := f.AllocPort()
 			serverConfigPath := f.GenerateConfigFile(fmt.Sprintf(`
 			bindAddr = "0.0.0.0"
 			bindPort = %d
-			`, serverPort))
+			transport.tls.certFile = "%s"
+			transport.tls.keyFile = "%s"
+			`, serverPort, certPath, keyPath))
 
 			remotePort := f.AllocPort()
 			proxyConfigPath := f.GenerateConfigFile(fmt.Sprintf(`
@@ -114,9 +117,11 @@ var _ = ginkgo.Describe("[Feature: Config]", func() {
 			`, f.PortByName(framework.TCPEchoServerPort), remotePort2))
 
 			clientConfigPath := f.GenerateConfigFile(fmt.Sprintf(`
+			serverAddr = "127.0.0.1"
 			serverPort = %d
+			transport.tls.trustedCaFile = "%s"
 			includes = ["%s","%s"]
-			`, serverPort, proxyConfigPath, proxyConfigPath2))
+			`, serverPort, caPath, proxyConfigPath, proxyConfigPath2))
 
 			_, _, err := f.RunFrps("-c", serverConfigPath)
 			framework.ExpectNoError(err)
@@ -131,15 +136,24 @@ var _ = ginkgo.Describe("[Feature: Config]", func() {
 
 	ginkgo.Describe("Support Formats", func() {
 		ginkgo.It("YAML", func() {
+			certPath, keyPath, caPath := f.LocalTLSFiles()
 			serverConf := fmt.Sprintf(`
 bindPort: {{ .%s }}
+transport:
+  tls:
+    certFile: %q
+    keyFile: %q
 log:
   level: trace
-`, port.GenName("Server"))
+`, port.GenName("Server"), certPath, keyPath)
 
 			remotePort := f.AllocPort()
 			clientConf := fmt.Sprintf(`
+serverAddr: "127.0.0.1"
 serverPort: {{ .%s }}
+transport:
+  tls:
+    trustedCaFile: %q
 log:
   level: trace
 
@@ -148,19 +162,20 @@ proxies:
   type: tcp
   localPort: {{ .%s }}
   remotePort: %d
-`, port.GenName("Server"), framework.TCPEchoServerPort, remotePort)
+`, port.GenName("Server"), caPath, framework.TCPEchoServerPort, remotePort)
 
 			f.RunProcesses(serverConf, []string{clientConf})
 			framework.NewRequestExpect(f).Port(remotePort).Ensure()
 		})
 
 		ginkgo.It("JSON", func() {
-			serverConf := fmt.Sprintf(`{"bindPort": {{ .%s }}, "log": {"level": "trace"}}`, port.GenName("Server"))
+			certPath, keyPath, caPath := f.LocalTLSFiles()
+			serverConf := fmt.Sprintf(`{"bindPort": {{ .%s }}, "transport": {"tls": {"certFile": %q, "keyFile": %q}}, "log": {"level": "trace"}}`, port.GenName("Server"), certPath, keyPath)
 
 			remotePort := f.AllocPort()
-			clientConf := fmt.Sprintf(`{"serverPort": {{ .%s }}, "log": {"level": "trace"},
+			clientConf := fmt.Sprintf(`{"serverAddr": "127.0.0.1", "serverPort": {{ .%s }}, "transport": {"tls": {"trustedCaFile": %q}}, "log": {"level": "trace"},
 "proxies": [{"name": "tcp", "type": "tcp", "localPort": {{ .%s }}, "remotePort": %d}]}`,
-				port.GenName("Server"), framework.TCPEchoServerPort, remotePort)
+				port.GenName("Server"), caPath, framework.TCPEchoServerPort, remotePort)
 
 			f.RunProcesses(serverConf, []string{clientConf})
 			framework.NewRequestExpect(f).Port(remotePort).Ensure()

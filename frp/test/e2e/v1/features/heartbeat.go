@@ -13,17 +13,22 @@ var _ = ginkgo.Describe("[Feature: Heartbeat]", func() {
 	f := framework.NewDefaultFramework()
 
 	ginkgo.It("disable application layer heartbeat", func() {
+		certPath, keyPath, caPath := f.LocalTLSFiles()
 		serverPort := f.AllocPort()
 		serverConf := fmt.Sprintf(`
 		bindAddr = "0.0.0.0"
 		bindPort = %d
+		transport.tls.certFile = "%s"
+		transport.tls.keyFile = "%s"
 		transport.heartbeatTimeout = -1
 		transport.tcpMuxKeepaliveInterval = 2
-		`, serverPort)
+		`, serverPort, certPath, keyPath)
 
 		remotePort := f.AllocPort()
 		clientConf := fmt.Sprintf(`
+		serverAddr = "127.0.0.1"
 		serverPort = %d
+		transport.tls.trustedCaFile = "%s"
 		log.level = "trace"
 		transport.heartbeatInterval = -1
 		transport.heartbeatTimeout = -1
@@ -34,7 +39,7 @@ var _ = ginkgo.Describe("[Feature: Heartbeat]", func() {
 		type = "tcp"
 		localPort = %d
 		remotePort = %d
-		`, serverPort, f.PortByName(framework.TCPEchoServerPort), remotePort)
+		`, serverPort, caPath, f.PortByName(framework.TCPEchoServerPort), remotePort)
 
 		// run frps and frpc
 		f.RunProcesses(serverConf, []string{clientConf})

@@ -199,6 +199,11 @@ var _ = ginkgo.Describe("[Feature: Client-Plugins]", func() {
 			framework.NewHTTPRequest().HTTPHost("example.com").HTTPPath("/test_static_file").Port(vhostPort),
 		).ExpectResp([]byte("foo")).Ensure()
 
+		// The protected plugin rejects missing credentials.
+		framework.NewRequestExpect(f).Request(
+			framework.NewHTTPRequest().HTTPHost("other.example.com").HTTPPath("/test_static_file").Port(vhostPort),
+		).Ensure(framework.ExpectResponseCode(http.StatusUnauthorized))
+
 		// from http proxy with auth
 		framework.NewRequestExpect(f).Request(
 			framework.NewHTTPRequest().HTTPHost("other.example.com").HTTPPath("/test_static_file").Port(vhostPort).HTTPAuth("abc", "123"),

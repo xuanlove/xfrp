@@ -114,16 +114,18 @@ var _ = ginkgo.Describe("[Feature: Client-Server]", func() {
 
 	// wss is special, it needs to be tested separately.
 	// frps only supports ws, so there should be a proxy to terminate TLS before frps.
-	ginkgo.Describe("Protocol wss", func() {
+	ginkgo.It("Protocol wss", func() {
 		wssPort := f.AllocPort()
+		certPath, keyPath, caPath := f.LocalTLSFiles()
 		configures := &generalTestConfigures{
 			clientPrefix: fmt.Sprintf(`
 				serverAddr = "127.0.0.1"
 				serverPort = %d
 				loginFailExit = false
 				transport.protocol = "wss"
+				transport.tls.trustedCaFile = "%s"
 				log.level = "trace"
-			`, wssPort),
+			`, wssPort, caPath),
 			// Due to the fact that frps cannot directly accept wss connections, we use the https2http plugin of another frpc to terminate TLS.
 			client2: fmt.Sprintf(`
 				[[proxies]]
@@ -133,11 +135,13 @@ var _ = ginkgo.Describe("[Feature: Client-Server]", func() {
 				[proxies.plugin]
 				type = "https2http"
 				localAddr = "127.0.0.1:{{ .%s }}"
-			`, wssPort, consts.PortServerName),
+				crtPath = "%s"
+				keyPath = "%s"
+			`, wssPort, consts.PortServerName, certPath, keyPath),
 			testDelay: 10 * time.Second,
 		}
 
-		defineClientServerTest("wss", f, configures)
+		runClientServerTest(f, configures)
 	})
 
 	ginkgo.Describe("Authentication", func() {

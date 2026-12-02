@@ -41,12 +41,15 @@ var _ = ginkgo.Describe("[Feature: Config]", func() {
 
 	ginkgo.Describe("Includes", func() {
 		ginkgo.It("split tcp proxies into different files", func() {
+			certPath, keyPath, caPath := f.LocalTLSFiles()
 			serverPort := f.AllocPort()
 			serverConfigPath := f.GenerateConfigFile(fmt.Sprintf(`
 			[common]
 			bind_addr = 0.0.0.0
 			bind_port = %d
-			`, serverPort))
+			tls_cert_file = %s
+			tls_key_file = %s
+			`, serverPort, certPath, keyPath))
 
 			remotePort := f.AllocPort()
 			proxyConfigPath := f.GenerateConfigFile(fmt.Sprintf(`
@@ -66,9 +69,11 @@ var _ = ginkgo.Describe("[Feature: Config]", func() {
 
 			clientConfigPath := f.GenerateConfigFile(fmt.Sprintf(`
 			[common]
+			server_addr = 127.0.0.1
 			server_port = %d
+			tls_trusted_ca_file = %s
 			includes = %s,%s
-			`, serverPort, proxyConfigPath, proxyConfigPath2))
+			`, serverPort, caPath, proxyConfigPath, proxyConfigPath2))
 
 			_, _, err := f.RunFrps("-c", serverConfigPath)
 			framework.ExpectNoError(err)

@@ -13,24 +13,30 @@ var _ = ginkgo.Describe("[Feature: Chaos]", func() {
 	f := framework.NewDefaultFramework()
 
 	ginkgo.It("reconnect after frps restart", func() {
+		certPath, keyPath, caPath := f.LocalTLSFiles()
 		serverPort := f.AllocPort()
 		serverConfigPath := f.GenerateConfigFile(fmt.Sprintf(`
 		[common]
 		bind_addr = 0.0.0.0
 		bind_port = %d
-		`, serverPort))
+		tls_cert_file = %s
+		tls_key_file = %s
+		`, serverPort, certPath, keyPath))
 
 		remotePort := f.AllocPort()
 		clientConfigPath := f.GenerateConfigFile(fmt.Sprintf(`
 		[common]
+		server_addr = 127.0.0.1
 		server_port = %d
+		tls_trusted_ca_file = %s
+		login_fail_exit = false
 		log_level = trace
 
 		[tcp]
 		type = tcp
 		local_port = %d
 		remote_port = %d
-		`, serverPort, f.PortByName(framework.TCPEchoServerPort), remotePort))
+		`, serverPort, caPath, f.PortByName(framework.TCPEchoServerPort), remotePort))
 
 		// 1. start frps and frpc, expect request success
 		ps, _, err := f.RunFrps("-c", serverConfigPath)

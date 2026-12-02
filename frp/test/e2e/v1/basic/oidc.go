@@ -62,6 +62,7 @@ remotePort = {{ .%s }}
 		oidcSrv := oidcserver.New(oidcserver.WithBindPort(f.AllocPort()))
 		f.RunServer("", oidcSrv)
 
+		certPath, keyPath, caPath := f.LocalTLSFiles()
 		serverPort := f.AllocPort()
 		remotePort := f.AllocPort()
 
@@ -69,11 +70,13 @@ remotePort = {{ .%s }}
 bindAddr = "0.0.0.0"
 bindPort = %d
 log.level = "trace"
+transport.tls.certFile = "%s"
+transport.tls.keyFile = "%s"
 auth.method = "oidc"
 auth.additionalScopes = ["HeartBeats"]
 auth.oidc.issuer = "%s"
 auth.oidc.audience = "frps"
-`, serverPort, oidcSrv.Issuer())
+`, serverPort, certPath, keyPath, oidcSrv.Issuer())
 
 		clientConf := fmt.Sprintf(`
 serverAddr = "127.0.0.1"
@@ -86,13 +89,14 @@ auth.oidc.clientID = "test-client"
 auth.oidc.clientSecret = "test-secret"
 auth.oidc.tokenEndpointURL = "%s"
 transport.heartbeatInterval = 1
+transport.tls.trustedCaFile = "%s"
 
 [[proxies]]
 name = "tcp"
 type = "tcp"
 localPort = %d
 remotePort = %d
-`, serverPort, oidcSrv.TokenEndpoint(), f.PortByName(framework.TCPEchoServerPort), remotePort)
+`, serverPort, oidcSrv.TokenEndpoint(), caPath, f.PortByName(framework.TCPEchoServerPort), remotePort)
 
 		serverConfigPath := f.GenerateConfigFile(serverConf)
 		clientConfigPath := f.GenerateConfigFile(clientConf)
