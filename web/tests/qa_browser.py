@@ -197,10 +197,11 @@ remotePort = {target}
     def open_app():
         SMOKE["eventually"](lambda: request(ctx.request,base,"/api/auth/settings"), "public settings")
         guest.goto(base + "/")
-        expect(guest.get_by_role("heading", level=1)).to_be_visible(timeout=10000)
+        expect(guest.locator(".home-view")).to_be_visible(timeout=10000)
         guest.get_by_role("button", name="搜索", exact=True).click()
         guest.get_by_role("button", name="重置", exact=True).click()
         guest.get_by_role("link",name="安装",exact=True).first.click()
+        expect(guest).to_have_url(url_is("/install"))
         expect(guest.get_by_role("heading", level=1)).to_be_visible(timeout=10000)
         return "catalog search, reset and installation guide"
 
@@ -297,14 +298,19 @@ remotePort = {target}
 
     def register():
         guest.goto(base + "/register")
-        guest.get_by_placeholder(re.compile("^用户名")).fill("qa-member")
+        guest.get_by_placeholder(re.compile("^用户名")).fill("qa_member")
         guest.get_by_placeholder(re.compile("^密码")).fill(MEMBER_PASSWORD)
         guest.get_by_placeholder("确认密码",exact=True).fill(MEMBER_PASSWORD)
         guest.get_by_placeholder("邀请码",exact=True).fill(STATE["invite_code"])
+        username=guest.get_by_placeholder(re.compile("^用户名"))
+        username.fill("bad-name")
+        guest.get_by_role("button",name="注册",exact=True).click()
+        expect(guest.get_by_text("用户名仅支持 3-32 位字母数字下划线",exact=True)).to_be_visible()
+        username.fill("qa_member")
         with guest.expect_response(lambda r: "/api/auth/register" in r.url and r.request.method=="POST") as reply:
-            guest.get_by_role("button",name=re.compile(r"注\s*册")).last.click()
+            guest.get_by_role("button",name="注册",exact=True).click()
         assert reply.value.json()["code"]==0
-        login(guest,base,"qa-member",MEMBER_PASSWORD)
+        login(guest,base,"qa_member",MEMBER_PASSWORD)
         expect(guest).to_have_url(url_is("/admin/dashboard"))
         return "public invite registration and first login"
 
@@ -362,6 +368,29 @@ remotePort = {target}
             c.close()
         return "client proxy listing, visitors and quick configuration page"
 
+    def quick_apply():
+        c=browser.new_context(http_credentials={"username":"qa-client","password":"qa-client-fixture"})
+        c.on("page",wire_page)
+        try:
+            page=c.new_page()
+            page.goto(client_url+"/static/#/quick-config")
+            page.get_by_placeholder(re.compile("如：http")).fill(base+"/api")
+            page.get_by_placeholder(re.compile("私有节点需要填写")).fill("smoke-heartbeat-token")
+            with page.expect_response(lambda r: urlsplit(r.url).path=="/api/config/fetch" and r.request.method=="POST") as fetched:
+                page.get_by_role("button",name="拉取配置",exact=True).click()
+            assert fetched.value.ok, f"fetch returned {fetched.value.status}"
+            expect(page.get_by_text("配置预览",exact=True)).to_be_visible()
+            page.get_by_placeholder("frpc 所在机器上的 CA PEM 路径").fill(str(cert))
+            page.get_by_role("button",name="一键应用配置",exact=True).click()
+            with page.expect_response(lambda r: urlsplit(r.url).path=="/api/config/apply" and r.request.method=="POST") as applied:
+                page.locator(".el-message-box .el-button--primary").click()
+            assert applied.value.ok and applied.value.json().get("applied"), f"apply returned {applied.value.status}"
+            page.get_by_role("link",name="Proxies",exact=True).click()
+            expect(page.get_by_text("qa-browser-proxy",exact=True).first).to_be_visible()
+        finally:
+            c.close()
+        return "fetched common settings, used the fixture CA, applied and retained the existing proxy"
+
     def proxy():
         def transferred():
             try:
@@ -409,6 +438,51 @@ remotePort = {target}
         expect(guest.get_by_text("qa-community-node",exact=True).first).to_be_visible()
         return "submitted as member, pending hidden, approved by admin, published in directory"
 
+    def public_logout():
+        c=browser.new_context()
+        c.on("page",wire_page)
+        try:
+            page=c.new_page()
+            page.goto(base+"/login")
+            page.get_by_placeholder("用户名",exact=True).fill("qa_member")
+            page.get_by_placeholder("密码",exact=True).fill(MEMBER_PASSWORD)
+            page.get_by_role("button",name="登录",exact=True).click()
+            expect(page.get_by_role("link",name="退出",exact=True)).to_be_visible()
+            request(c.request,base,"/admin/auth/profile")
+            page.get_by_role("link",name="退出",exact=True).click()
+            expect(page.get_by_role("link",name="登录",exact=True)).to_be_visible()
+            request(c.request,base,"/admin/auth/profile",status=401)
+        finally:
+            c.close()
+        return "public sign-out revokes the shared Web session"
+
+    def captcha():
+        request(pctx.request,base,"/admin/settings","PUT",{"captcha_login":1},headers=xhr)
+        c=browser.new_context()
+        c.on("page",wire_page)
+        try:
+            page=c.new_page()
+            page.goto(base+"/admin/login")
+            image=page.get_by_alt_text("验证码",exact=True)
+            expect(image).to_be_visible()
+            assert image.get_attribute("src").startswith("data:image/")
+            page.get_by_placeholder("请输入用户名",exact=True).fill("admin")
+            page.get_by_placeholder("请输入密码",exact=True).fill(ADMIN_PASSWORD)
+            page.get_by_placeholder("请输入验证码",exact=True).fill("!!!!")
+            with page.expect_response(lambda r: urlsplit(r.url).path=="/admin/auth/login" and r.request.method=="POST") as rejected:
+                page.get_by_role("button",name=re.compile(r"^登\s*录$")).click()
+            assert rejected.value.status==400 and rejected.value.json()["code"]!=0
+        finally:
+            c.close()
+            request(pctx.request,base,"/admin/settings","PUT",{"captcha_login":0},headers=xhr)
+        return "captcha image visible and invalid challenge rejected"
+
+    def repeated_invite():
+        doc=request(ctx.request,base,"/api/auth/register","POST",{"username":"qa_second",
+            "password":MEMBER_PASSWORD,"invite_code":STATE["invite_code"]},status=400)
+        assert "邀请码" in doc["msg"]
+        return "consumed invitation cannot register a second account"
+
     def jobs():
         item=request(pctx.request,base,"/admin/nodes/check-all","POST",headers=xhr)
         job_id=item["job_id"]
@@ -427,7 +501,7 @@ remotePort = {target}
         fac=browser.new_context()
         try:
             page=fac.new_page()
-            login(page,base,"qa-member",MEMBER_PASSWORD)
+            login(page,base,"qa_member",MEMBER_PASSWORD)
             code=page.get_by_placeholder(re.compile("6 位动态验证码"))
             expect(code).to_be_visible()
             code.fill(totp(secret))
@@ -471,7 +545,7 @@ remotePort = {target}
         ph=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         try:
             ph.goto(base+"/")
-            expect(ph.get_by_role("heading",level=1)).to_be_visible()
+            expect(ph.locator(".home-view")).to_be_visible()
             assert ph.locator("body").evaluate("(e) => e.scrollWidth") <= 392
         finally:
             ph.close()
@@ -490,10 +564,14 @@ remotePort = {target}
     run("UI11","Send running frps configuration from browser",config_ui,("UI03",))
     run("UI12","frps own Dashboard",frps_dash)
     run("UI13","frpc own Dashboard",frpc_dash)
+    run("UI25","Fetch and apply frpc common configuration in Dashboard",quick_apply,("UI13",))
     run("UI14","Real TLS tunnel data",proxy)
     run("UI15","Create and delete a managed node",node_form,("UI03",))
     run("UI16","Community submission, approval and directory",submit,("UI09","UI03"))
     run("UI17","Batch health check and queue worker",jobs,("UI03",))
+    run("UI26","Public-site sign-out revokes shared session",public_logout,("UI09",))
+    run("UI27","Captcha UI and invalid code rejection",captcha,("UI03",))
+    run("UI28","Invitation cannot be reused",repeated_invite,("UI09",))
     run("UI18","Two-factor enrolment and browser verification",factor,("UI09","UI03"))
     run("UI19","Audit page and history",audit,("UI03",))
     run("UI20","Production-mode error response and logging",error)
