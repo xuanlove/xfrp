@@ -574,8 +574,10 @@ remotePort = {target}
 
     def error():
         reply=ctx.request.get(base+"/api/qa-production-fixture",headers={"accept":"application/json"})
-        assert reply.status==500 and reply.json()["msg"]=="服务器内部错误"
-        assert marker not in reply.text() and "no-store" in reply.headers["cache-control"]
+        assert reply.status==500, f"expected HTTP 500, got {reply.status}"
+        assert marker not in reply.text(), "production HTTP 500 returned the internal exception message"
+        assert reply.json()["msg"]=="服务器内部错误", "production response did not use the generic error"
+        assert "no-store" in reply.headers.get("cache-control",""), "production errors must not be cached"
         assert any(marker in p.read_text(encoding="utf-8",errors="replace") for p in (site/"runtime").rglob("*.log"))
         return "generic 500 response, server-side error detail and no-store"
 
