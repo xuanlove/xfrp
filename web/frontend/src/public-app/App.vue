@@ -3,6 +3,7 @@
 import { useRoute } from 'vue-router'
 import { computed, ref, watch } from 'vue'
 import { useSiteSettings } from './siteSettings'
+import { logout } from './api'
 import { getUser, clearSession } from './auth'
 
 const route = useRoute()
@@ -12,6 +13,7 @@ const site = useSiteSettings()
 
 // 登录态（登录/登出后导航触发重新读取）
 const currentUser = ref(getUser())
+const loggingOut = ref(false)
 watch(
   () => route.fullPath,
   () => {
@@ -19,10 +21,19 @@ watch(
   }
 )
 
-function handleLogout() {
-  clearSession()
-  currentUser.value = null
-  ElMessage.success('已退出登录')
+async function handleLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    await logout()
+    clearSession()
+    currentUser.value = null
+    ElMessage.success('已退出登录')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '退出登录失败，请重试')
+  } finally {
+    loggingOut.value = false
+  }
 }
 
 const siteTitle = computed(() => site.value?.site_title || 'XFrp')

@@ -9,8 +9,8 @@
 use think\facade\Route;
 
 // 认证（login / login/totp 在 JwtAuth 中间件白名单内，无需鉴权）
-Route::post('auth/login', 'Auth/login');
-Route::post('auth/login/totp', 'Auth/loginTotp');
+Route::post('auth/login', 'Auth/login')->completeMatch(true);
+Route::post('auth/login/totp', 'Auth/loginTotp')->completeMatch(true);
 Route::post('auth/logout', 'Auth/logout');
 Route::get('auth/profile', 'Auth/profile');
 Route::put('auth/password', 'Auth/changePassword');

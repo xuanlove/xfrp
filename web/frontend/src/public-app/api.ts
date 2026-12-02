@@ -108,8 +108,11 @@ function buildQueryString(params: Record<string, any>): string {
 }
 
 // 核心请求方法（公开接口无需登录；登录后由 Cookie 携带身份）
-async function request<T = any>(url: string, options: { method?: string; body?: any } = {}): Promise<T> {
-  const { method = 'GET', body } = options
+async function request<T = any>(
+  url: string,
+  options: { method?: string; body?: any; acceptExpiredSession?: boolean } = {}
+): Promise<T> {
+  const { method = 'GET', body, acceptExpiredSession = false } = options
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Requested-With': 'XMLHttpRequest',
@@ -141,7 +144,7 @@ async function request<T = any>(url: string, options: { method?: string; body?: 
     throw new Error(`服务端响应解析失败（HTTP ${resp.status}）`)
   }
 
-  if (data.code !== 0) {
+  if (data.code !== 0 && !(acceptExpiredSession && resp.status === 401 && data.code === 401)) {
     throw new Error(data.msg || '请求失败')
   }
   return data.data
@@ -179,6 +182,11 @@ export function login(
     method: 'POST',
     body,
   })
+}
+
+// 与管理端共用退出接口，撤销会话并由服务端清除 Cookie
+export function logout() {
+  return request<void>('/admin/auth/logout', { method: 'POST', acceptExpiredSession: true })
 }
 
 // 图形验证码响应
