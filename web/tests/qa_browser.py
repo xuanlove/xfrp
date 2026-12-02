@@ -487,9 +487,12 @@ remotePort = {target}
         item=request(pctx.request,base,"/admin/nodes/check-all","POST",headers=xhr)
         job_id=item["job_id"]
         request(pctx.request,base,f"/admin/jobs/{job_id}")
-        worker=subprocess.run([*PHP,"think","xfrp:queue-work","--once"],cwd=site,capture_output=True,timeout=35)
-        assert worker.returncode==0, "queue worker CLI failed"
-        data=request(pctx.request,base,f"/admin/jobs/{job_id}")
+        for _ in range(8):
+            worker=subprocess.run([*PHP,"think","xfrp:queue-work","--once"],cwd=site,capture_output=True,timeout=35)
+            assert worker.returncode==0, "queue worker CLI failed"
+            data=request(pctx.request,base,f"/admin/jobs/{job_id}")
+            if data["status"] in {"completed","failed"}:
+                break
         assert data["status"]=="completed",f"job state {data['status']}"
         return "batch health check enqueued, consumed and reported completed"
 
@@ -505,7 +508,13 @@ remotePort = {target}
             code=page.get_by_placeholder(re.compile("6 位动态验证码"))
             expect(code).to_be_visible()
             code.fill(totp(secret))
-            page.get_by_role("button",name=re.compile(r"^验\s*证$")).click()
+            with page.expect_response(lambda r: r.url.endswith("/admin/auth/login/totp") and r.request.method=="POST") as pending:
+                page.get_by_role("button",name=re.compile(r"^验\s*证$")).click()
+            response=pending.value
+            payload=response.json()
+            assert response.ok and payload.get("code")==0, (
+                f"TOTP HTTP {response.status}, application code {payload.get('code')}, message {payload.get('msg')}"
+            )
             expect(page).to_have_url(url_is("/admin/dashboard"))
             assert request(fac.request,base,"/admin/auth/profile")["totp_enabled"]
         finally:
