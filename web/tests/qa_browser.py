@@ -919,6 +919,242 @@ remotePort = {target}
             c.close()
         return "administrator can read users and audit records, settings denied in UI and API"
 
+
+    def home_kpis():
+        admin.goto(base+"/admin/dashboard")
+        for caption in ("节点总数","在线节点","今日审计日志","待执行任务","节点状态分布","最近审计日志"):
+            expect(admin.get_by_text(caption,exact=True).first).to_be_visible()
+        expect(admin.locator(".chart-container canvas, .chart-container svg").first).to_be_visible()
+        admin.get_by_role("button",name="查看全部",exact=True).click()
+        expect(admin).to_have_url(url_is("/admin/audit-logs"))
+        expect(admin.locator("tbody tr").first).to_be_visible()
+        return "dashboard metrics and chart rendered; recent audit linked to populated log"
+
+    def put_settings(fields):
+        return request(pctx.request,base,"/admin/settings","PUT",fields,headers=xhr)
+
+    def site_label():
+        original=request(ctx.request,base,"/api/auth/settings").get("site_title","")
+        title="验收站点 · QA 2026"
+        try:
+            with admin.expect_response(lambda r: urlsplit(r.url).path=="/admin/settings" and r.request.method=="GET" and "json" in r.headers.get("content-type","")):
+                admin.goto(base+"/admin/settings")
+            field=admin.get_by_placeholder("请输入网站标题",exact=True)
+            expect(field).to_be_visible()
+            field.fill(title)
+            with admin.expect_response(lambda r: urlsplit(r.url).path=="/admin/settings" and r.request.method=="PUT") as res:
+                admin.get_by_role("button",name=re.compile(r"^保\s*存$")).click()
+            assert res.value.json()["code"]==0, f"save status {res.value.status}"
+            assert request(ctx.request,base,"/api/auth/settings")["site_title"]==title
+            field.fill("discard this edit")
+            admin.get_by_role("button",name=re.compile(r"^重\s*置$")).click()
+            expect(field).to_have_value(title)
+            admin.reload()
+            expect(field).to_have_value(title)
+        finally:
+            put_settings({"site_title":original or ""})
+        return "saved a Unicode site title in UI; public setting changed, reset discarded unsaved text and refresh kept the title"
+
+    def admin_catalog_create():
+        name="qa-admin-catalog"
+        admin.goto(base+"/admin/public-nodes")
+        admin.get_by_role("button",name="新建节点",exact=True).click()
+        expect(admin).to_have_url(url_is("/admin/public-nodes/create"))
+        button=admin.get_by_role("button",name="保存",exact=True)
+        button.click()
+        expect(admin.get_by_text("请输入节点名称",exact=True).first).to_be_visible()
+        admin.get_by_placeholder("请输入节点名称",exact=True).fill(name)
+        admin.get_by_placeholder("如：1.2.3.4 或 example.com",exact=True).fill("catalog.test")
+        with admin.expect_response(lambda r: urlsplit(r.url).path=="/admin/public-nodes" and r.request.method=="POST") as reply:
+            button.click()
+        doc=reply.value.json()
+        assert doc["code"]==0 and doc["data"]["audit_status"]=="approved"
+        STATE["cat_id"]=doc["data"]["id"]
+        expect(row(admin,name)).to_be_visible()
+        assert len(request(ctx.request,base,"/api/public/nodes?keyword="+name)["items"])==1
+        return "blank form rejected, admin created approved entry, public list returned exactly one match"
+
+    def admin_catalog_edit():
+        cat_id=STATE["cat_id"]
+        admin.goto(base+"/admin/public-nodes")
+        admin.get_by_placeholder("名称/地址",exact=True).fill("qa-admin-catalog")
+        admin.get_by_role("button",name="搜索",exact=True).click()
+        row(admin,"qa-admin-catalog").get_by_role("button",name="详情",exact=True).click()
+        expect(admin.get_by_text("catalog.test:7000",exact=True).first).to_be_visible()
+        admin.get_by_role("button",name="编辑",exact=True).click()
+        name=admin.get_by_placeholder("请输入节点名称",exact=True)
+        expect(name).to_have_value("qa-admin-catalog")
+        name.fill("qa-edited-catalog")
+        with admin.expect_response(lambda r: urlsplit(r.url).path==f"/admin/public-nodes/{cat_id}" and r.request.method=="PUT") as res:
+            admin.get_by_role("button",name="保存",exact=True).click()
+        assert res.value.json()["code"]==0
+        expect(row(admin,"qa-edited-catalog")).to_be_visible()
+        items=request(ctx.request,base,"/api/public/nodes?keyword=qa-edited-catalog")["items"]
+        assert len(items)==1 and int(items[0]["id"])==int(cat_id)
+        return "searched and opened detail, edited name in form, same identifier published with new name"
+
+    def admin_catalog_remove():
+        cat_id=STATE["cat_id"]
+        path=f"/admin/public-nodes/{cat_id}"
+        current=request(pctx.request,base,path)["name"]
+        admin.goto(base+"/admin/public-nodes")
+        row(admin,current).get_by_role("button",name="删除",exact=True).click()
+        with admin.expect_response(lambda r: urlsplit(r.url).path==path and r.request.method=="DELETE") as res:
+            admin.locator(".el-message-box .el-button--primary").click()
+        assert res.value.json()["code"]==0
+        expect(row(admin,current)).to_have_count(0)
+        assert not request(ctx.request,base,"/api/public/nodes?keyword="+current)["items"]
+        return "confirmed dialog, listing updated, public endpoint no longer returned removed entry"
+
+    def check_preview(public_id=None):
+        path=(f"/admin/public-nodes/{public_id}" if public_id else "/admin/nodes/1")+"/config"
+        version=request(pctx.request,base,path)["config_version"]
+        with admin.expect_response(lambda r: urlsplit(r.url).path==path and r.request.method=="GET" and "json" in r.headers.get("content-type","")):
+            admin.goto(base+path)
+        validate=admin.get_by_role("button",name="校验配置",exact=True)
+        expect(validate).to_be_visible()
+        control=admin.locator(".el-form-item").filter(has_text="maxPortsPerClient").get_by_role("spinbutton")
+        if not public_id:
+            expect(control).to_have_value("9")
+        control.fill("13")
+        control.blur()
+        with admin.expect_response(lambda r: urlsplit(r.url).path==path+"/validate" and r.request.method=="POST") as res:
+            validate.click()
+        doc=res.value.json()
+        assert doc["code"]==0 and doc["data"]["valid"], f"validation status {res.value.status} code {doc['code']}"
+        admin.get_by_role("button",name="TOML 预览",exact=True).click()
+        expect(admin.locator("pre.toml-preview")).to_contain_text(re.compile(r"maxPortsPerClient\s*=\s*13"))
+        assert request(pctx.request,base,path)["config_version"]==version
+        return "server validated a draft, TOML reflected 13, saved version unchanged"
+
+    def check_reload():
+        path="/admin/nodes/1/config"
+        before=request(pctx.request,base,path)["config_version"]
+        admin.goto(base+path)
+        expect(admin.locator(".el-form-item").filter(has_text="maxPortsPerClient").get_by_role("spinbutton")).to_have_value("9")
+        admin.get_by_role("button",name="强制 reload",exact=True).click()
+        with admin.expect_response(lambda r: urlsplit(r.url).path==path+"/reload" and r.request.method=="POST") as res:
+            admin.locator(".el-message-box .el-button--primary").click()
+        assert res.value.json()["code"]==0, f"reload status {res.value.status}"
+        assert request(pctx.request,base,path)["config_version"]==before
+        proxy()
+        return "confirmed forced reload, stored version remained unchanged and TLS payload arrived"
+
+    def mobile_signin():
+        c=browser.new_context(viewport={"width":390,"height":844},is_mobile=os.environ.get("QA_ENGINE")!="firefox",has_touch=True)
+        try:
+            page=c.new_page()
+            page.goto(base+"/login")
+            page.get_by_placeholder("用户名",exact=True).fill("qa_member")
+            page.get_by_placeholder("密码",exact=True).fill(MEMBER_PASSWORD)
+            page.get_by_role("button",name="登录",exact=True).tap()
+            expect(page.get_by_role("link",name="退出",exact=True)).to_be_visible()
+            assert request(c.request,base,"/admin/auth/profile")["username"]=="qa_member"
+            page.get_by_role("link",name="退出",exact=True).tap()
+            expect(page.get_by_role("link",name="登录",exact=True).first).to_be_visible()
+            request(c.request,base,"/admin/auth/profile",status=401)
+        finally:
+            c.close()
+        return "touch sign-in and sign-out in narrow viewport, profile transitioned from valid to 401"
+
+    def private_settings():
+        synthetic={"ai_api_key":"qa-sample-ai-placeholder","smtp_password":"qa-sample-mail-placeholder"}
+        def snapshots():
+            with contextlib.closing(sqlite3.connect(database)) as db:
+                return dict(db.execute("select key,value from xfrp_settings where key in ('ai_api_key','smtp_password')").fetchall())
+        put_settings(synthetic)
+        before=snapshots()
+        assert all(before.get(k) and before[k]!=v for k,v in synthetic.items())
+        values={x["key"]:x for x in request(pctx.request,base,"/admin/settings")}
+        assert all(values[k]["value"]=="" and values[k]["has_"+k] for k in synthetic)
+        put_settings({"site_title":"QA","ai_api_key":"","smtp_password":""})
+        assert snapshots()==before
+        return "synthetic AI and SMTP values hidden in GET, stored differently from input and retained after blank edit; integrations disabled"
+
+    def public_config():
+        payload={"name":"qa-preview-xfrp","server_addr":"127.0.0.1","server_port":bind,"frp_type":"xfrp",
+                 "api_base_url":dash_url,"api_user":"smoke","api_password":"smoke-dashboard-password",
+                 "node_token":"smoke-heartbeat-token","admin_secret":"smoke-config-signing-token"}
+        item=request(pctx.request,base,"/admin/public-nodes","POST",payload,headers=xhr)
+        try:
+            return check_preview(item["id"])
+        finally:
+            request(pctx.request,base,"/admin/public-nodes/"+str(item["id"]),"DELETE",headers=xhr)
+
+
+    def synchronous_monitor():
+        put_settings({"monitor_enabled":"1","monitor_notify_enabled":"0"})
+        try:
+            with contextlib.closing(sqlite3.connect(database)) as db:
+                read=lambda: db.execute("select count(*) from xfrp_node_stats where node_id=1").fetchone()[0]
+                before=read()
+                cli("xfrp:node-monitor","--now","--all")
+                assert read()>before
+            proxy()
+        finally:
+            put_settings({"monitor_enabled":"0"})
+        return "synchronous monitor appended a managed-node snapshot and the TLS tunnel remained responsive"
+
+    def public_schedule():
+        put_settings({"monitor_enabled":"1","monitor_notify_enabled":"0"})
+        try:
+            with contextlib.closing(sqlite3.connect(database)) as db:
+                prev=db.execute("select coalesce(max(id),0) from xfrp_jobs").fetchone()[0]
+                cli("xfrp:public-node-monitor")
+                rows=db.execute("select type,status from xfrp_jobs where id>?",(prev,)).fetchall()
+                assert any("public" in kind and status=="pending" for kind,status in rows)
+        finally:
+            put_settings({"monitor_enabled":"0"})
+        return "public monitor scheduled a pending job, with no external worker run"
+
+    def disabled_ai():
+        put_settings({"ai_auto_apply":"0","ai_audit_enabled":"0"})
+        with contextlib.closing(sqlite3.connect(database)) as db:
+            listing=lambda: db.execute("select id,audit_status from xfrp_public_nodes order by id").fetchall()
+            before=listing()
+            p=subprocess.run([*PHP,"think","xfrp:ai-audit"],cwd=site,capture_output=True,timeout=20)
+            assert p.returncode==0 and "跳过执行" in p.stdout.decode(errors="replace")
+            assert before and listing()==before
+        return "disabled AI policy skipped automatic audit and retained all statuses"
+
+    def ops_copy(name):
+        clone=tmp/name
+        shutil.copytree(site,clone,ignore=shutil.ignore_patterns("runtime","*.sqlite-wal","*.sqlite-shm"))
+        path=clone/"database/xfrp.sqlite"
+        with contextlib.closing(sqlite3.connect(database)) as source, contextlib.closing(sqlite3.connect(path)) as target_db:
+            source.backup(target_db)
+        (clone/"runtime").mkdir(exist_ok=True)
+        return clone,path
+
+    def refresh_cli():
+        clone,path=ops_copy("test-refresh")
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("update xfrp_nodes set token_refresh_hours=24 where id=1")
+            db.commit()
+            token=lambda: db.execute("select dashboard_token from xfrp_nodes where id=1").fetchone()[0]
+            old=token()
+            for i,args in enumerate([["--now","--all"],["--now"]]):
+                p=subprocess.run([*PHP,"think","xfrp:token-refresh",*args],cwd=clone,capture_output=True,timeout=20)
+                assert p.returncode==0
+                if i==0:
+                    fresh=token()
+                    assert fresh and fresh!=old
+                else:
+                    assert fresh==token()
+        return "forced an isolated Dashboard token refresh, immediate scheduled pass preserved the fresh value"
+
+    def retention_cleanup():
+        clone,path=ops_copy("test-cleanup")
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            ids=lambda: set(x[0] for x in db.execute("select id from xfrp_audit_logs").fetchall())
+            original=ids()
+            oldest=min(original)
+            db.execute("update xfrp_audit_logs set create_time='2000-01-01 00:00:00' where id=?",(oldest,))
+            db.commit()
+            p=subprocess.run([*PHP,"think","xfrp:cleanup","--stats=0","--jobs=0","--audit=7"],cwd=clone,capture_output=True,timeout=20)
+            assert p.returncode==0 and ids()==original-{oldest}
+        return "removed only the expired synthetic audit row on an isolated SQLite database"
+
     def rotation_cold():
         clone=tmp/"cold-rotation"
         shutil.copytree(site,clone,ignore=shutil.ignore_patterns("runtime","*.sqlite-wal","*.sqlite-shm"))
@@ -1008,6 +1244,16 @@ remotePort = {target}
     run("UI43","Audit search and reset",audit_filters,("UI03",))
     run("UI44","Registration modes and duplicate accounts",public_registration,("UI07",))
     run("UI45","Administrator permissions",role_admin,("UI03",))
+    run("UI46","Dashboard statistics and chart",home_kpis,("UI03",))
+    run("UI47","Save and reset site information",site_label,("UI03",))
+    run("UI48","Create public catalog entry",admin_catalog_create,("UI03",))
+    run("UI49","Search, open and edit public entry",admin_catalog_edit,("UI48",))
+    run("UI50","Remove public entry",admin_catalog_remove,("UI48",))
+    run("UI51","Validate and preview managed node draft",check_preview,("UI11",))
+    run("UI52","Manual reload followed by tunnel transfer",check_reload,("UI11",))
+    run("UI53","Touch member sign-in and sign-out",mobile_signin,("UI09",))
+    run("UI54","AI and mail configuration persistence",private_settings,("UI03",))
+    run("UI55","Public node configuration validation and preview",public_config,("UI03",))
     run("UI18","Two-factor enrolment and browser verification",factor,("UI09","UI03"))
     run("UI41","Authenticator removal and re-login",unbind,("UI18",))
     run("OP01","Linux environment diagnostics",lambda: cli("xfrp:doctor"))
@@ -1015,6 +1261,11 @@ remotePort = {target}
     run("OP03","Key rotation preview",rotation_preview)
     run("OP04","Rotate and decrypt credentials on SQLite copy",rotate_isolated)
     run("OP05","First run without generated runtime directory",rotation_cold)
+    run("OP06","Immediate node monitoring",synchronous_monitor,("UI03",))
+    run("OP07","Public monitoring scheduler",public_schedule,("UI03",))
+    run("OP08","Disabled automatic review",disabled_ai,("UI03",))
+    run("OP09","Forced and periodic token refresh",refresh_cli)
+    run("OP10","Expire one old audit entry on private copy",retention_cleanup)
     run("UI19","Audit page and history",audit,("UI03",))
     run("UI20","Production-mode error response and logging",error)
     run("UI21","SQLite backup and independent restore check",backup)
