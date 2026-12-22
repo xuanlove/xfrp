@@ -117,6 +117,8 @@ def exercise(browser, tmp, stack):
     with (site / "app/api/route/app.php").open("a", encoding="utf-8") as route:
         route.write("\nRoute::get('qa-production-fixture', static function () { throw new \\RuntimeException('" + marker + "'); });\n")
 
+        route.write("\nRoute::get('qa-http-error', static function () { throw new \\think\\exception\\HttpException(503, 'qa-synthetic-http-failure'); });\n")
+
     def serve(directory, port):
         return stack.enter_context(SMOKE["process"](
             tmp / f"php-{port}.log", [*PHP, "-S", f"127.0.0.1:{port}", "-t", "public", "public/router.php"], directory
@@ -598,35 +600,58 @@ remotePort = {target}
         assert user["email"]=="qa-viewer@example.test"
         return "Unicode nickname and test email persisted after refresh"
 
-    def delete_user():
+    def disable_and_restore():
         admin.goto(base+"/admin/users")
         viewer=request(pctx.request,base,"/admin/users?keyword=qa-viewer")["items"][0]
         path="/admin/users/"+str(viewer["id"])
-        target_row=row(admin,"qa-viewer")
-        button=target_row.get_by_role("button",name="删除",exact=True)
+        target=row(admin,"qa-viewer")
+        expect(target).to_be_visible()
+        expect(target.get_by_role("button",name="删除",exact=True)).to_have_count(0)
+        button=target.get_by_role("button",name="禁用",exact=True)
         button.click()
         box=admin.locator(".el-message-box")
-        expect(box).to_contain_text("不可恢复")
-        evidence(box,"UI30-delete-confirmation")
+        expect(box).to_contain_text("禁用用户")
+        expect(box).to_contain_text("无法登录")
+        expect(box).to_contain_text("历史记录会保留")
+        expect(box).to_contain_text("可重新启用")
+        expect(box).not_to_contain_text("不可恢复")
+        evidence(box,"UI30-disable-confirmation")
         box.get_by_role("button",name=re.compile(r"取\s*消")).click()
         expect(box).to_be_hidden()
         assert request(pctx.request,base,path)["status"]==1
         button.click()
         with admin.expect_response(lambda r: urlsplit(r.url).path==path and r.request.method=="DELETE") as reply:
-            box.locator(".el-button--primary").click()
-        assert reply.value.json()["code"]==0
+            box.get_by_role("button",name="确认禁用",exact=True).click()
+        assert reply.value.status==200 and reply.value.json()["code"]==0
+        expect(admin.get_by_text("用户已禁用",exact=True)).to_be_visible()
         assert request(pctx.request,base,path)["status"]==0
-        expect(target_row).to_contain_text("禁用")
+        expect(target.get_by_role("button",name="启用",exact=True)).to_be_visible()
         c=browser.new_context()
         try:
             payload={"username":"qa-viewer","password":MEMBER_PASSWORD}
             request(c.request,base,"/admin/auth/login","POST",payload,status=403)
-            request(pctx.request,base,path,"PUT",{"status":1},headers=xhr)
+            admin.locator(".el-form-item").filter(has_text="状态").locator(".el-select").first.click()
+            admin.locator(".el-select-dropdown__item:visible").filter(has_text="禁用").first.click()
+            with admin.expect_response(lambda r: urlsplit(r.url).path=="/admin/users" and "status=0" in r.url) as filtered:
+                admin.get_by_role("button",name="搜索",exact=True).click()
+            result=filtered.value.json()["data"]["items"]
+            assert any(i["id"]==viewer["id"] for i in result) and all(i["status"]==0 for i in result)
+            expect(admin.locator(".el-loading-mask:visible")).to_have_count(0)
+            evidence(admin,"UI30-disabled-filter")
+            target.get_by_role("button",name="启用",exact=True).click()
+            expect(box).to_contain_text("原账号登录")
+            with admin.expect_response(lambda r: urlsplit(r.url).path==path and r.request.method=="PUT") as enabled:
+                box.get_by_role("button",name="确认启用",exact=True).click()
+            assert enabled.value.status==200 and enabled.value.json()["code"]==0
+            expect(admin.get_by_text("用户已启用",exact=True)).to_be_visible()
+            expect(target).to_have_count(0)
+            admin.get_by_role("button",name="重置",exact=True).click()
+            expect(target.get_by_role("button",name="禁用",exact=True)).to_be_visible()
             request(c.request,base,"/admin/auth/login","POST",payload)
             assert request(c.request,base,"/admin/auth/profile")["id"]==viewer["id"]
         finally:
             c.close()
-        return "Warning says irreversible deletion; account disabled, sign-in refused, then restored and signed in with same id"
+        return "cancel preserved access; UI disable confirmed, sign-in refused, status=0 filter worked, UI re-enabled the same identity and sign-in succeeded"
 
     def password_flow():
         c=browser.new_context()
@@ -774,7 +799,8 @@ remotePort = {target}
             box.get_by_placeholder("请输入当前 6 位验证码").fill(totp(STATE["factor_secret"]))
             with page.expect_response(lambda r: r.request.method=="POST" and r.url.endswith("/totp/disable")) as reply:
                 box.get_by_role("button",name="确认解绑").click()
-            assert reply.value.json()["code"]==0
+            assert reply.value.status==200
+            expect(page).to_have_url(url_is("/login"))
             request(c.request,base,"/admin/auth/profile",status=401)
             sign_in=request(c.request,base,"/admin/auth/login","POST",{"username":"qa_member","password":MEMBER_PASSWORD})
             assert not sign_in.get("requires_totp") and not sign_in["user"]["totp_enabled"]
@@ -836,8 +862,8 @@ remotePort = {target}
         assert old==values()
         return "rotation dry-run kept all three node ciphertexts and environment identical"
 
-    def rotate_isolated():
-        clone=tmp/"rotation"
+    def rotate_isolated(cold=False):
+        clone=tmp/("rotation-cold" if cold else "rotation")
         shutil.copytree(site,clone,ignore=shutil.ignore_patterns("runtime","*.sqlite-wal","*.sqlite-shm"))
         source=sqlite3.connect(database)
         copy=sqlite3.connect(clone/"database/xfrp.sqlite")
@@ -853,16 +879,20 @@ remotePort = {target}
             echo json_encode([array_map('sha256_fixture',$row),array_map(fn($v)=>sha256_fixture($enc->decrypt($v)),$row)]);
             function sha256_fixture($v) { return hash('sha256',$v); }"""
             return json.loads(subprocess.check_output([*PHP,"-r",script],cwd=clone))
-        (clone/"runtime").mkdir(exist_ok=True)
+        if not cold:
+            (clone/"runtime").mkdir(exist_ok=True)
         before=read()
+        if cold:
+            assert not (clone/"runtime").exists()
         result=subprocess.run([*PHP,"think","xfrp:key-rotate","--yes"],cwd=clone,capture_output=True,timeout=45)
         if result.returncode:
             detail=(result.stdout+result.stderr).decode(errors="replace")
             indicators=[word for word in ("解密失败","轮换中止","无法重加密","另一个密钥","key-rotate.lock","No such file","SQLSTATE","未配置") if word in detail]
             raise AssertionError("fixture rotation exit="+str(result.returncode)+" indicators="+str(indicators))
+        assert (clone/"runtime"/"key-rotate.lock").is_file()
         after=read()
         assert all(a!=b for a,b in zip(before[0],after[0])) and before[1]==after[1]
-        return "rotated isolated SQLite copy; all three encrypted fields changed and their decrypted values match"
+        return ("cold start; " if cold else "")+"rotated isolated SQLite copy; all three encrypted fields changed and their decrypted values match"
 
 
     def catalog_detail():
@@ -1176,18 +1206,38 @@ remotePort = {target}
             assert p.returncode==0 and ids()==original-{oldest}
         return "removed only the expired synthetic audit row on an isolated SQLite database"
 
-    def rotation_cold():
-        clone=tmp/"cold-rotation"
-        shutil.copytree(site,clone,ignore=shutil.ignore_patterns("runtime","*.sqlite-wal","*.sqlite-shm"))
-        with contextlib.closing(sqlite3.connect(database)) as src, contextlib.closing(sqlite3.connect(clone/"database/xfrp.sqlite")) as dst:
-            src.backup(dst)
-        assert not (clone/"runtime").exists()
-        result=subprocess.run([*PHP,"think","xfrp:key-rotate","--yes"],cwd=clone,capture_output=True,timeout=45)
-        if result.returncode:
-            message=(result.stdout+result.stderr).decode(errors="replace")
-            indicators=[word for word in ("解密失败","轮换中止","无法重加密","另一个密钥","key-rotate.lock","No such file","SQLSTATE","未配置","failed to open stream") if word in message]
-            raise AssertionError("fresh copy missing runtime, exit="+str(result.returncode)+" indicators="+str(indicators))
-        return "key rotation initialized successfully on a fresh copy without runtime"
+    def rotation_guards():
+        import fcntl
+        clone,path=ops_copy("guard-rotation")
+        runtime=clone/"runtime"
+        lock=runtime/"key-rotate.lock"
+        def unchanged_on_failure(label):
+            before=(clone/".env").read_bytes(),path.read_bytes()
+            result=subprocess.run([*PHP,"think","xfrp:key-rotate","--yes"],cwd=clone,capture_output=True,timeout=40)
+            output=(result.stdout+result.stderr).decode(errors="replace")
+            assert result.returncode==1 and label in output, f"expected {label}, exit {result.returncode}"
+            assert before==((clone/".env").read_bytes(),path.read_bytes())
+        runtime.chmod(0o500)
+        try:
+            unchanged_on_failure("无法打开密钥轮换锁文件")
+        finally:
+            runtime.chmod(0o700)
+        with lock.open("wb") as fp:
+            fcntl.flock(fp,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            unchanged_on_failure("另一个密钥轮换进程正在运行")
+        lock.unlink()
+        runtime.rmdir()
+        runtime.write_text("synthetic file in place of runtime")
+        unchanged_on_failure("无法创建运行目录")
+        return "read-only directory, active lock and path collision refused before writes; environment and SQLite bytes preserved"
+
+    def http_failure():
+        reply=ctx.request.get(base+"/api/qa-http-error",headers={"accept":"application/json"})
+        assert reply.status==503
+        assert reply.json()=={"code":503,"msg":"服务器内部错误","data":None}
+        assert "no-store" in reply.headers.get("cache-control","")
+        assert any("qa-synthetic-http-failure" in f.read_text(encoding="utf-8",errors="replace") for f in (site/"runtime").rglob("*.log"))
+        return "HTTP 503 preserved with generic JSON, no-store and internal diagnostic in server log"
 
     def error():
         reply=ctx.request.get(base+"/api/qa-production-fixture",headers={"accept":"application/json"})
@@ -1250,7 +1300,7 @@ remotePort = {target}
     run("UI27","Captcha UI and invalid code rejection",captcha,("UI03",))
     run("UI28","Invitation cannot be reused",repeated_invite,("UI09",))
     run("UI29","Edit and reload user",edit_user,("UI05",))
-    run("UI30","User deletion dialog, disable and restore",delete_user,("UI05",))
+    run("UI30","Disable, filter and re-enable account through UI",disable_and_restore,("UI05",))
     run("UI31","Change password, revoke and reauthenticate",password_flow,("UI03",))
     run("UI32","Current administrator is protected",self_protect,("UI03",))
     run("UI33","Community rejection form and visibility",reject_node,("UI09","UI03"))
@@ -1281,12 +1331,14 @@ remotePort = {target}
     run("OP02","Cleanup preview",cleanup_preview)
     run("OP03","Key rotation preview",rotation_preview)
     run("OP04","Rotate and decrypt credentials on SQLite copy",rotate_isolated)
-    run("OP05","First run without generated runtime directory",rotation_cold)
+    run("OP05","First run without generated runtime directory",lambda: rotate_isolated(True))
     run("OP06","Immediate node monitoring",synchronous_monitor,("UI03",))
     run("OP07","Public monitoring scheduler",public_schedule,("UI03",))
     run("OP08","Disabled automatic review",disabled_ai,("UI03",))
     run("OP09","Forced and periodic token refresh",refresh_cli)
     run("OP10","Expire one old audit entry on private copy",retention_cleanup)
+    run("OP11","Key rotation must fail safely without write access or when busy",rotation_guards)
+    run("UI56","Production HTTP 503 response and logging",http_failure)
     run("UI19","Audit page and history",audit,("UI03",))
     run("UI20","Production-mode error response and logging",error)
     run("UI21","SQLite backup and independent restore check",backup)
