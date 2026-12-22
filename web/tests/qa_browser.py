@@ -373,23 +373,25 @@ remotePort = {target}
         c.on("page",wire_page)
         try:
             page=c.new_page()
+            stats=[]
+            page.on("response", lambda r: stats.append(r.status) if urlsplit(r.url).path in {"/api/config/fetch","/api/config/apply"} else None)
             page.goto(client_url+"/static/#/quick-config")
             page.get_by_placeholder(re.compile("如：http")).fill(base+"/api")
             page.get_by_placeholder(re.compile("私有节点需要填写")).fill("smoke-heartbeat-token")
-            with page.expect_response(lambda r: urlsplit(r.url).path=="/api/config/fetch" and r.request.method=="POST") as fetched:
+            with page.expect_response(lambda r: urlsplit(r.url).path=="/api/config/fetch" and r.request.method=="POST" and r.status!=401) as fetched:
                 page.get_by_role("button",name="拉取配置",exact=True).click()
             assert fetched.value.ok, f"fetch returned {fetched.value.status}"
             expect(page.get_by_text("配置预览",exact=True)).to_be_visible()
             page.get_by_placeholder("frpc 所在机器上的 CA PEM 路径").fill(str(cert))
             page.get_by_role("button",name="一键应用配置",exact=True).click()
-            with page.expect_response(lambda r: urlsplit(r.url).path=="/api/config/apply" and r.request.method=="POST") as applied:
+            with page.expect_response(lambda r: urlsplit(r.url).path=="/api/config/apply" and r.request.method=="POST" and r.status!=401) as applied:
                 page.locator(".el-message-box .el-button--primary").click()
             assert applied.value.ok and applied.value.json().get("applied"), f"apply returned {applied.value.status}"
             page.get_by_role("link",name="Proxies",exact=True).click()
             expect(page.get_by_text("qa-browser-proxy",exact=True).first).to_be_visible()
         finally:
             c.close()
-        return "fetched common settings, used the fixture CA, applied and retained the existing proxy"
+        return "successful fetch, CA and apply; proxy retained; HTTP sequence "+str(stats)
 
     def proxy():
         def transferred():
@@ -739,7 +741,7 @@ remotePort = {target}
                     page=fresh.new_page()
                     page.goto(base+"/login")
                     if mode=="closed":
-                        expect(page.get_by_text("系统未开放注册",exact=True)).to_be_visible()
+                        expect(page.get_by_text("系统未开放注册，如需账号请联系管理员",exact=True)).to_be_visible()
                     else:
                         page.get_by_role("link",name="立即注册").click()
                         expect(page.get_by_placeholder(re.compile("^用户名"))).to_be_visible()
@@ -843,12 +845,92 @@ remotePort = {target}
             echo json_encode([array_map('sha256_fixture',$row),array_map(fn($v)=>sha256_fixture($enc->decrypt($v)),$row)]);
             function sha256_fixture($v) { return hash('sha256',$v); }"""
             return json.loads(subprocess.check_output([*PHP,"-r",script],cwd=clone))
+        (clone/"runtime").mkdir(exist_ok=True)
         before=read()
         result=subprocess.run([*PHP,"think","xfrp:key-rotate","--yes"],cwd=clone,capture_output=True,timeout=45)
-        assert result.returncode==0, "fixture rotation failed"
+        if result.returncode:
+            detail=(result.stdout+result.stderr).decode(errors="replace")
+            indicators=[word for word in ("解密失败","轮换中止","无法重加密","另一个密钥","key-rotate.lock","No such file","SQLSTATE","未配置") if word in detail]
+            raise AssertionError("fixture rotation exit="+str(result.returncode)+" indicators="+str(indicators))
         after=read()
         assert all(a!=b for a,b in zip(before[0],after[0])) and before[1]==after[1]
         return "rotated isolated SQLite copy; all three encrypted fields changed and their decrypted values match"
+
+
+    def catalog_detail():
+        listing=request(ctx.request,base,"/api/public/nodes?keyword=qa-community-node")["items"]
+        assert len(listing)==1
+        c=browser.new_context()
+        try:
+            page=c.new_page()
+            page.goto(base+"/nodes/"+str(listing[0]["id"]))
+            expect(page.get_by_role("heading",name="qa-community-node",exact=True)).to_be_visible()
+            expect(page.get_by_text("example.test:7000",exact=True).first).to_be_visible()
+            page.get_by_role("button",name="返回列表").click()
+            expect(page.locator(".home-view")).to_be_visible()
+        finally:
+            c.close()
+        return "unauthenticated browser sees approved detail and returns to the catalog"
+
+    def audit_filters():
+        admin.goto(base+"/admin/audit-logs")
+        field=admin.get_by_placeholder("如：login/create",exact=True)
+        field.fill("login")
+        with admin.expect_response(lambda r:"/admin/audit-logs?" in r.url and "action=login" in r.url) as filtered:
+            admin.get_by_role("button",name="搜索",exact=True).click()
+        data=filtered.value.json()["data"]
+        assert data["total"]>0 and all(item["action"]=="login" for item in data["items"])
+        admin.get_by_role("button",name="重置",exact=True).click()
+        expect(field).to_have_value("")
+        return "filtered audit entries were all login actions; reset cleared the filter"
+
+    def public_registration():
+        fresh=browser.new_context()
+        try:
+            payload={"username":"qa_open","password":MEMBER_PASSWORD}
+            request(pctx.request,base,"/admin/settings","PUT",{"register_mode":"closed"},headers=xhr)
+            request(fresh.request,base,"/api/auth/register","POST",payload,status=403)
+            request(pctx.request,base,"/admin/settings","PUT",{"register_mode":"open"},headers=xhr)
+            request(fresh.request,base,"/api/auth/register","POST",dict(payload,email="invalid"),status=400)
+            user=request(fresh.request,base,"/api/auth/register","POST",payload)
+            assert user["username"]==payload["username"]
+            request(fresh.request,base,"/api/auth/register","POST",payload,status=400)
+            users=request(pctx.request,base,"/admin/users?keyword=qa_open")
+            assert users["total"]==1
+        finally:
+            request(pctx.request,base,"/admin/settings","PUT",{"register_mode":"invite"},headers=xhr)
+            fresh.close()
+        return "closed registration returned 403; invalid email rejected; open registration created exactly one account"
+
+    def role_admin():
+        request(pctx.request,base,"/admin/users","POST",{"username":"qa_admin","password":MEMBER_PASSWORD,"role":"admin"},headers=xhr)
+        c=browser.new_context()
+        try:
+            page=c.new_page()
+            login(page,base,"qa_admin",MEMBER_PASSWORD)
+            expect(page).to_have_url(url_is("/admin/dashboard"))
+            page.goto(base+"/admin/users")
+            expect(row(page,"qa_admin")).to_be_visible()
+            request(c.request,base,"/admin/audit-logs")
+            request(c.request,base,"/admin/settings",status=403)
+            page.goto(base+"/admin/settings",wait_until="commit")
+            expect(page).to_have_url(url_is("/admin/dashboard"))
+        finally:
+            c.close()
+        return "administrator can read users and audit records, settings denied in UI and API"
+
+    def rotation_cold():
+        clone=tmp/"cold-rotation"
+        shutil.copytree(site,clone,ignore=shutil.ignore_patterns("runtime","*.sqlite-wal","*.sqlite-shm"))
+        with contextlib.closing(sqlite3.connect(database)) as src, contextlib.closing(sqlite3.connect(clone/"database/xfrp.sqlite")) as dst:
+            src.backup(dst)
+        assert not (clone/"runtime").exists()
+        result=subprocess.run([*PHP,"think","xfrp:key-rotate","--yes"],cwd=clone,capture_output=True,timeout=45)
+        if result.returncode:
+            message=(result.stdout+result.stderr).decode(errors="replace")
+            indicators=[word for word in ("解密失败","轮换中止","无法重加密","另一个密钥","key-rotate.lock","No such file","SQLSTATE","未配置","failed to open stream") if word in message]
+            raise AssertionError("fresh copy missing runtime, exit="+str(result.returncode)+" indicators="+str(indicators))
+        return "key rotation initialized successfully on a fresh copy without runtime"
 
     def error():
         reply=ctx.request.get(base+"/api/qa-production-fixture",headers={"accept":"application/json"})
@@ -873,8 +955,10 @@ remotePort = {target}
 
     def logout():
         request(pctx.request,base,"/admin/auth/logout","POST",headers=xhr)
-        admin.goto(base+"/admin/nodes")
-        expect(admin).to_have_url(url_is("/admin/login"))
+        protected=pctx.new_page()
+        protected.goto(base+"/admin/nodes",wait_until="commit")
+        expect(protected).to_have_url(url_is("/admin/login"))
+        protected.close()
         request(pctx.request,base,"/admin/auth/profile",status=401)
 
     def mobile():
@@ -920,12 +1004,17 @@ remotePort = {target}
     run("UI38","Closed and open registration",registration_settings,("UI07",))
     run("UI39","Operator UI and permissions",operator,("UI03",))
     run("UI40","Revision conflict and live data",config_conflict,("UI11",))
+    run("UI42","Public detail and back",catalog_detail,("UI16",))
+    run("UI43","Audit search and reset",audit_filters,("UI03",))
+    run("UI44","Registration modes and duplicate accounts",public_registration,("UI07",))
+    run("UI45","Administrator permissions",role_admin,("UI03",))
     run("UI18","Two-factor enrolment and browser verification",factor,("UI09","UI03"))
     run("UI41","Authenticator removal and re-login",unbind,("UI18",))
     run("OP01","Linux environment diagnostics",lambda: cli("xfrp:doctor"))
     run("OP02","Cleanup preview",cleanup_preview)
     run("OP03","Key rotation preview",rotation_preview)
     run("OP04","Rotate and decrypt credentials on SQLite copy",rotate_isolated)
+    run("OP05","First run without generated runtime directory",rotation_cold)
     run("UI19","Audit page and history",audit,("UI03",))
     run("UI20","Production-mode error response and logging",error)
     run("UI21","SQLite backup and independent restore check",backup)
