@@ -56,5 +56,7 @@ jobs:
         if: always()
         with:
           name: xfrp-browser-functional-qa-${{ matrix.engine }}
-          path: xfrp-browser-qa.json
+          path: |
+            xfrp-browser-qa.json
+            qa-captures/*.png
           if-no-files-found: ignore

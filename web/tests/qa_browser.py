@@ -194,6 +194,13 @@ remotePort = {target}
     ctx.on("page",wire_page)
     guest = ctx.new_page()
 
+    def evidence(locator, name):
+        try:
+            locator.screenshot(path=f"qa-captures/{name}.png", animations="disabled", timeout=6000)
+            print("QA_CAPTURE "+name, flush=True)
+        except BrowserError:
+            print("QA_CAPTURE_FAILED "+name, flush=True)
+
     def open_app():
         SMOKE["eventually"](lambda: request(ctx.request,base,"/api/auth/settings"), "public settings")
         guest.goto(base + "/")
@@ -600,6 +607,7 @@ remotePort = {target}
         button.click()
         box=admin.locator(".el-message-box")
         expect(box).to_contain_text("不可恢复")
+        evidence(box,"UI30-delete-confirmation")
         box.get_by_role("button",name=re.compile(r"取\s*消")).click()
         expect(box).to_be_hidden()
         assert request(pctx.request,base,path)["status"]==1
@@ -866,6 +874,7 @@ remotePort = {target}
             page.goto(base+"/nodes/"+str(listing[0]["id"]))
             expect(page.get_by_role("heading",name="qa-community-node",exact=True)).to_be_visible()
             expect(page.get_by_text("example.test:7000",exact=True).first).to_be_visible()
+            evidence(page,"UI42-public-detail")
             page.get_by_role("button",name="返回列表").click()
             expect(page.locator(".home-view")).to_be_visible()
         finally:
@@ -925,6 +934,7 @@ remotePort = {target}
         for caption in ("节点总数","在线节点","今日审计日志","待执行任务","节点状态分布","最近审计日志"):
             expect(admin.get_by_text(caption,exact=True).first).to_be_visible()
         expect(admin.locator(".chart-container canvas, .chart-container svg").first).to_be_visible()
+        evidence(admin.locator(".stat-row").first,"UI46-dashboard")
         admin.get_by_role("button",name="查看全部",exact=True).click()
         expect(admin).to_have_url(url_is("/admin/audit-logs"))
         expect(admin.locator("tbody tr").first).to_be_visible()
@@ -980,10 +990,15 @@ remotePort = {target}
         admin.get_by_placeholder("名称/地址",exact=True).fill("qa-admin-catalog")
         admin.get_by_role("button",name="搜索",exact=True).click()
         row(admin,"qa-admin-catalog").get_by_role("button",name="详情",exact=True).click()
-        expect(admin.get_by_text("catalog.test:7000",exact=True).first).to_be_visible()
+        expect(admin).to_have_url(url_is(f"/admin/public-nodes/{cat_id}"))
+        expect(admin.locator(".el-descriptions").get_by_text("catalog.test:7000",exact=True).first).to_be_visible()
+        expect(admin.locator(".el-loading-mask:visible")).to_have_count(0)
         admin.get_by_role("button",name="编辑",exact=True).click()
+        expect(admin).to_have_url(url_is(f"/admin/public-nodes/{cat_id}/edit"))
+        expect(admin.get_by_text("编辑公共节点",exact=True).first).to_be_visible()
         name=admin.get_by_placeholder("请输入节点名称",exact=True)
         expect(name).to_have_value("qa-admin-catalog")
+        evidence(admin,"UI49-catalog-editor")
         name.fill("qa-edited-catalog")
         with admin.expect_response(lambda r: urlsplit(r.url).path==f"/admin/public-nodes/{cat_id}" and r.request.method=="PUT") as res:
             admin.get_by_role("button",name="保存",exact=True).click()
@@ -1021,10 +1036,15 @@ remotePort = {target}
         with admin.expect_response(lambda r: urlsplit(r.url).path==path+"/validate" and r.request.method=="POST") as res:
             validate.click()
         doc=res.value.json()
-        assert doc["code"]==0 and doc["data"]["valid"], f"validation status {res.value.status} code {doc['code']}"
+        if public_id:
+            assert res.value.status==502 and "公共节点连接目标必须是公网地址" in doc.get("msg",""), f"expected public-only target check, received HTTP {res.value.status}"
+        else:
+            assert doc["code"]==0 and doc["data"]["valid"], f"validation status {res.value.status} code {doc['code']}"
         admin.get_by_role("button",name="TOML 预览",exact=True).click()
         expect(admin.locator("pre.toml-preview")).to_contain_text(re.compile(r"maxPortsPerClient\s*=\s*13"))
         assert request(pctx.request,base,path)["config_version"]==version
+        if public_id:
+            return "public-node validation refused a loopback target with the explicit global-address requirement (HTTP 502), TOML preview reflected draft, version unchanged"
         return "server validated a draft, TOML reflected 13, saved version unchanged"
 
     def check_reload():
@@ -1049,6 +1069,7 @@ remotePort = {target}
             page.get_by_placeholder("密码",exact=True).fill(MEMBER_PASSWORD)
             page.get_by_role("button",name="登录",exact=True).tap()
             expect(page.get_by_role("link",name="退出",exact=True)).to_be_visible()
+            evidence(page,"UI53-mobile-catalog")
             assert request(c.request,base,"/admin/auth/profile")["username"]=="qa_member"
             page.get_by_role("link",name="退出",exact=True).tap()
             expect(page.get_by_role("link",name="登录",exact=True).first).to_be_visible()
@@ -1253,7 +1274,7 @@ remotePort = {target}
     run("UI52","Manual reload followed by tunnel transfer",check_reload,("UI11",))
     run("UI53","Touch member sign-in and sign-out",mobile_signin,("UI09",))
     run("UI54","AI and mail configuration persistence",private_settings,("UI03",))
-    run("UI55","Public node configuration validation and preview",public_config,("UI03",))
+    run("UI55","Public-node loopback rejection and local TOML preview",public_config,("UI03",))
     run("UI18","Two-factor enrolment and browser verification",factor,("UI09","UI03"))
     run("UI41","Authenticator removal and re-login",unbind,("UI18",))
     run("OP01","Linux environment diagnostics",lambda: cli("xfrp:doctor"))
