@@ -530,6 +530,7 @@ remotePort = {target}
     def factor():
         setup=request(ctx.request,base,"/admin/auth/totp/setup")
         secret=setup["secret"]
+        STATE["factor_secret"]=secret
         enrollment=request(ctx.request,base,"/admin/auth/totp/confirm","POST",{"totp_code":totp(secret)},headers=xhr)
         request(pctx.request,base,"/admin/settings","PUT",{"totp_login":1},headers=xhr)
 
@@ -572,9 +573,287 @@ remotePort = {target}
         expect(admin).to_have_url(url_is("/admin/audit-logs"))
         assert request(pctx.request,base,"/admin/audit-logs")["total"]>0
 
+
+    def edit_user():
+        admin.goto(base+"/admin/users")
+        account=row(admin,"qa-viewer")
+        account.get_by_role("button",name="编辑",exact=True).click()
+        dialog=admin.get_by_role("dialog")
+        dialog.get_by_placeholder("请输入昵称").fill("验收用户 Ω")
+        dialog.get_by_placeholder("请输入邮箱").fill("qa-viewer@example.test")
+        dialog.get_by_role("button",name="保存",exact=True).click()
+        expect(account).to_contain_text("验收用户 Ω")
+        admin.reload()
+        expect(account).to_contain_text("验收用户 Ω")
+        user=request(pctx.request,base,"/admin/users?keyword=qa-viewer")["items"][0]
+        assert user["email"]=="qa-viewer@example.test"
+        return "Unicode nickname and test email persisted after refresh"
+
+    def delete_user():
+        admin.goto(base+"/admin/users")
+        viewer=request(pctx.request,base,"/admin/users?keyword=qa-viewer")["items"][0]
+        path="/admin/users/"+str(viewer["id"])
+        target_row=row(admin,"qa-viewer")
+        button=target_row.get_by_role("button",name="删除",exact=True)
+        button.click()
+        box=admin.locator(".el-message-box")
+        expect(box).to_contain_text("不可恢复")
+        box.get_by_role("button",name=re.compile(r"取\s*消")).click()
+        expect(box).to_be_hidden()
+        assert request(pctx.request,base,path)["status"]==1
+        button.click()
+        with admin.expect_response(lambda r: urlsplit(r.url).path==path and r.request.method=="DELETE") as reply:
+            box.locator(".el-button--primary").click()
+        assert reply.value.json()["code"]==0
+        assert request(pctx.request,base,path)["status"]==0
+        expect(target_row).to_contain_text("禁用")
+        c=browser.new_context()
+        try:
+            payload={"username":"qa-viewer","password":MEMBER_PASSWORD}
+            request(c.request,base,"/admin/auth/login","POST",payload,status=403)
+            request(pctx.request,base,path,"PUT",{"status":1},headers=xhr)
+            request(c.request,base,"/admin/auth/login","POST",payload)
+            assert request(c.request,base,"/admin/auth/profile")["id"]==viewer["id"]
+        finally:
+            c.close()
+        return "Warning says irreversible deletion; account disabled, sign-in refused, then restored and signed in with same id"
+
+    def password_flow():
+        c=browser.new_context()
+        try:
+            admin_api=pctx.request
+            username="qa_password"
+            request(admin_api,base,"/admin/users","POST",{"username":username,"password":MEMBER_PASSWORD,"role":"viewer"},headers=xhr)
+            page=c.new_page()
+            login(page,base,username,MEMBER_PASSWORD)
+            expect(page).to_have_url(url_is("/admin/dashboard"))
+            page.goto(base+"/admin/change-password")
+            page.get_by_placeholder("请输入旧密码").fill(MEMBER_PASSWORD)
+            new_password="New-Fixture-2026!"
+            page.get_by_placeholder(re.compile("^新密码")).fill(new_password)
+            page.get_by_placeholder("请再次输入新密码").fill(new_password)
+            with page.expect_response(lambda r: r.request.method=="PUT" and r.url.endswith("/auth/password")) as reply:
+                page.get_by_role("button",name="确认修改",exact=True).click()
+            assert reply.value.status==200 and reply.value.json()["code"]==0
+            request(c.request,base,"/admin/auth/profile",status=401)
+            request(c.request,base,"/admin/auth/login","POST",{"username":username,"password":MEMBER_PASSWORD},status=400)
+            request(c.request,base,"/admin/auth/login","POST",{"username":username,"password":new_password})
+            assert request(c.request,base,"/admin/auth/profile")["username"]==username
+        finally:
+            c.close()
+        return "password change page accepted new password; old session and password rejected; new sign-in succeeded"
+
+    def self_protect():
+        who=request(pctx.request,base,"/admin/auth/profile")
+        path="/admin/users/"+str(who["id"])
+        request(pctx.request,base,path,"PUT",{"status":0},400,xhr)
+        request(pctx.request,base,path,"DELETE",status=400,headers=xhr)
+        assert request(pctx.request,base,"/admin/auth/profile")["role"]=="superadmin"
+        return "administrator self-disable and self-delete refused; profile still usable"
+
+    def reject_node():
+        guest.goto(base+"/admin/public-nodes/create")
+        guest.get_by_placeholder("请输入节点名称").fill("qa-reject-node")
+        guest.get_by_placeholder("如：1.2.3.4 或 example.com",exact=True).fill("qa-node.example.test")
+        with guest.expect_response(lambda r: r.request.method=="POST" and r.url.endswith("/admin/public-nodes")) as reply:
+            guest.get_by_role("button",name="保存",exact=True).click()
+        data=reply.value.json()
+        assert data["code"]==0 and data["data"]["audit_status"]=="pending", "member creation should enter review"
+        node_id=data["data"]["id"]
+        admin.goto(base+"/admin/public-nodes/audit")
+        row(admin,"qa-reject-node").get_by_role("button",name="拒绝",exact=True).click()
+        box=admin.locator(".el-message-box")
+        box.get_by_role("button",name="确定拒绝").click()
+        expect(box.get_by_text("请输入拒绝原因",exact=True)).to_be_visible()
+        box.get_by_placeholder("请输入拒绝原因（必填）").fill("验收资料不完整")
+        with admin.expect_response(lambda r: r.request.method=="POST" and r.url.endswith("/reject")) as decision:
+            box.get_by_role("button",name="确定拒绝").click()
+        assert decision.value.json()["code"]==0
+        saved=request(pctx.request,base,f"/admin/public-nodes/{node_id}")
+        assert saved["audit_status"]=="rejected" and saved["audit_remark"]=="验收资料不完整"
+        assert not request(ctx.request,base,"/api/public/nodes?keyword=qa-reject-node")["items"]
+        return "member submitted via form; empty refusal reason blocked; saved reason and non-public state confirmed"
+
+    def invitation_limits():
+        for data in [{"count":0},{"count":501},{"count":1,"ttl":-1}]:
+            request(pctx.request,base,"/admin/invite-codes/batch","POST",data,400,xhr)
+        data=request(pctx.request,base,"/admin/invite-codes/batch","POST",{"count":2,"remark":"qa-withdraw"},headers=xhr)
+        assert data["count"]==2 and len(set(data["codes"]))==2
+        return "zero, 501 and negative lifetime rejected; two distinct invitations created"
+
+    def invitation_remove():
+        items=request(pctx.request,base,"/admin/invite-codes?keyword=qa-withdraw")["items"]
+        target_id=items[0]["id"]
+        admin.goto(base+"/admin/invite-codes")
+        row(admin,items[0]["code"]).get_by_role("button",name="删除",exact=True).click()
+        with admin.expect_response(lambda r: r.request.method=="DELETE" and "/invite-codes/" in r.url) as reply:
+            admin.locator(".el-message-box .el-button--primary").click()
+        assert reply.value.json()["code"]==0
+        remaining=request(pctx.request,base,"/admin/invite-codes?keyword=qa-withdraw")["items"]
+        assert len(remaining)==1 and remaining[0]["id"]!=target_id
+        used=request(pctx.request,base,"/admin/invite-codes?status=used")["items"]
+        request(pctx.request,base,"/admin/invite-codes/"+str(used[0]["id"]),"DELETE",status=400,headers=xhr)
+        return "one unused invitation removed via UI; used invitation protected"
+
+    def favicon_flow():
+        admin.goto(base+"/admin/settings")
+        expect(admin.locator(".favicon-setting")).to_be_visible()
+        image=admin.evaluate("""() => {
+            const canvas=document.createElement('canvas');
+            canvas.width=32; canvas.height=32;
+            const ctx=canvas.getContext('2d');
+            ctx.fillStyle='#214b91'; ctx.fillRect(0,0,32,32);
+            return canvas.toDataURL('image/png').split(',')[1];
+        }""")
+        with admin.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/settings/favicon")) as saved:
+            admin.locator('.favicon-setting input[type="file"]').set_input_files(
+                {"name":"test.png","mimeType":"image/png","buffer":base64.b64decode(image)})
+        assert saved.value.status==200, f"icon upload HTTP {saved.value.status}"
+        icon=saved.value.json()["data"]["url"]
+        assert request(ctx.request,base,"/api/auth/settings")["site_favicon"]==icon
+        assert pctx.request.get(base+icon).body().startswith(b"\x89PNG")
+        with admin.expect_response(lambda r:r.request.method=="DELETE" and r.url.endswith("/settings/favicon")) as removed:
+            admin.locator(".favicon-setting").get_by_role("button",name="移除").click()
+        assert removed.value.status==200 and not request(ctx.request,base,"/api/auth/settings")["site_favicon"]
+        return "uploaded 32px PNG, read from public settings and static URL, removed in UI"
+
+    def node_metrics():
+        admin.goto(base+"/admin/nodes/1")
+        admin.get_by_role("tab",name="统计",exact=True).click()
+        request(pctx.request,base,"/admin/nodes/1/stats")
+        request(pctx.request,base,"/admin/nodes/1/uptime")
+        admin.get_by_role("tab",name="配置",exact=True).click()
+        expect(admin.get_by_role("button",name="刷新历史")).to_be_visible()
+        with admin.expect_response(lambda r: "/config/history" in r.url) as history:
+            admin.get_by_role("button",name="刷新历史").click()
+        versions=[int(item["version"]) for item in history.value.json()["data"]["items"]]
+        assert len(versions)>=2 and versions==sorted(versions,reverse=True)
+        return "stats and uptime endpoints returned results; version history in descending order"
+
+    def registration_settings():
+        try:
+            for mode in ["closed","open"]:
+                request(pctx.request,base,"/admin/settings","PUT",{"register_mode":mode},headers=xhr)
+                fresh=browser.new_context()
+                try:
+                    page=fresh.new_page()
+                    page.goto(base+"/login")
+                    if mode=="closed":
+                        expect(page.get_by_text("系统未开放注册",exact=True)).to_be_visible()
+                    else:
+                        page.get_by_role("link",name="立即注册").click()
+                        expect(page.get_by_placeholder(re.compile("^用户名"))).to_be_visible()
+                        expect(page.get_by_placeholder("邀请码",exact=True)).to_have_count(0)
+                finally:
+                    fresh.close()
+        finally:
+            request(pctx.request,base,"/admin/settings","PUT",{"register_mode":"invite"},headers=xhr)
+        return "closed and open registration views confirmed, invitation policy restored"
+
+    def unbind():
+        c=browser.new_context()
+        try:
+            page=c.new_page()
+            login(page,base,"qa_member",MEMBER_PASSWORD)
+            page.get_by_placeholder(re.compile("6 位动态验证码")).fill(totp(STATE["factor_secret"]))
+            page.get_by_role("button",name=re.compile(r"^验\s*证$")).click()
+            expect(page).to_have_url(url_is("/admin/dashboard"))
+            page.goto(base+"/admin/two-factor")
+            page.get_by_role("button",name="解绑两步验证",exact=True).click()
+            box=page.get_by_role("dialog")
+            box.get_by_placeholder("请输入当前 6 位验证码").fill(totp(STATE["factor_secret"]))
+            with page.expect_response(lambda r: r.request.method=="POST" and r.url.endswith("/totp/disable")) as reply:
+                box.get_by_role("button",name="确认解绑").click()
+            assert reply.value.json()["code"]==0
+            request(c.request,base,"/admin/auth/profile",status=401)
+            sign_in=request(c.request,base,"/admin/auth/login","POST",{"username":"qa_member","password":MEMBER_PASSWORD})
+            assert not sign_in.get("requires_totp") and not sign_in["user"]["totp_enabled"]
+        finally:
+            c.close()
+        return "2FA disabled from UI, previous session expired, password-only login restored"
+
+    def operator():
+        name="qa_operator"
+        request(pctx.request,base,"/admin/users","POST",{"username":name,"password":MEMBER_PASSWORD,"role":"operator"},headers=xhr)
+        c=browser.new_context()
+        try:
+            page=c.new_page()
+            login(page,base,name,MEMBER_PASSWORD)
+            expect(page).to_have_url(url_is("/admin/dashboard"))
+            page.goto(base+"/admin/nodes")
+            expect(page.get_by_role("button",name="新建节点")).to_be_visible()
+            request(c.request,base,"/admin/users",status=403)
+            request(c.request,base,"/admin/settings",status=403)
+            request(c.request,base,"/admin/nodes/1/config/history")
+        finally:
+            c.close()
+        return "operator can manage nodes and read history; users and settings refused"
+
+    def config_conflict():
+        path="/admin/nodes/1/config"
+        before=request(pctx.request,base,path+"/status")
+        request(pctx.request,base,path,"PUT",{"config":{"maxPortsPerClient":17},"base_version":1},409,xhr)
+        after=request(pctx.request,base,path+"/status")
+        assert before["platform_version"]==after["platform_version"]==after["confirmed_version"]
+        proxy()
+        return "stale revision refused (409), version stable and TLS payload still delivered"
+
+    def cli(command, *args):
+        proc=subprocess.run([*PHP,"think",command,*args],cwd=site,capture_output=True,timeout=40)
+        assert proc.returncode==0, f"{command} exit={proc.returncode}"
+        return command+" completed"
+
+    def account_data():
+        with contextlib.closing(sqlite3.connect(database)) as db:
+            return db.execute("SELECT id,username,status FROM xfrp_users ORDER BY id").fetchall()
+
+    def cleanup_preview():
+        users=account_data()
+        with contextlib.closing(sqlite3.connect(database)) as db:
+            count=lambda: db.execute("SELECT count(*) FROM xfrp_audit_logs").fetchone()[0]
+            before=count()
+            cli("xfrp:cleanup","--dry-run","--audit=1")
+            assert count()==before and before>0 and account_data()==users
+        return "retention preview preserved all audit records and accounts"
+
+    def rotation_preview():
+        def values():
+            with contextlib.closing(sqlite3.connect(database)) as db:
+                row=db.execute("SELECT api_password_encrypted,node_token_encrypted,admin_secret_encrypted FROM xfrp_nodes WHERE id=1").fetchone()
+            return row,(site/".env").read_bytes()
+        old=values()
+        cli("xfrp:key-rotate","--dry-run")
+        assert old==values()
+        return "rotation dry-run kept all three node ciphertexts and environment identical"
+
+    def rotate_isolated():
+        clone=tmp/"rotation"
+        shutil.copytree(site,clone,ignore=shutil.ignore_patterns("runtime","*.sqlite-wal","*.sqlite-shm"))
+        source=sqlite3.connect(database)
+        copy=sqlite3.connect(clone/"database/xfrp.sqlite")
+        with contextlib.closing(source), contextlib.closing(copy):
+            source.backup(copy)
+        def read():
+            script=r"""require 'vendor/autoload.php';
+            $app = new \think\App();
+            $app->initialize();
+            $db = new PDO('sqlite:database/xfrp.sqlite');
+            $row = $db->query('SELECT api_password_encrypted,node_token_encrypted,admin_secret_encrypted FROM xfrp_nodes WHERE id=1')->fetch(PDO::FETCH_NUM);
+            $enc = \app\common\service\Encryptor::instance();
+            echo json_encode([array_map('sha256_fixture',$row),array_map(fn($v)=>sha256_fixture($enc->decrypt($v)),$row)]);
+            function sha256_fixture($v) { return hash('sha256',$v); }"""
+            return json.loads(subprocess.check_output([*PHP,"-r",script],cwd=clone))
+        before=read()
+        result=subprocess.run([*PHP,"think","xfrp:key-rotate","--yes"],cwd=clone,capture_output=True,timeout=45)
+        assert result.returncode==0, "fixture rotation failed"
+        after=read()
+        assert all(a!=b for a,b in zip(before[0],after[0])) and before[1]==after[1]
+        return "rotated isolated SQLite copy; all three encrypted fields changed and their decrypted values match"
+
     def error():
         reply=ctx.request.get(base+"/api/qa-production-fixture",headers={"accept":"application/json"})
         assert reply.status==500, f"expected HTTP 500, got {reply.status}"
+        print("QA_ERROR_CHECK", json.dumps({"http":reply.status,"generic":reply.json()["msg"]=="服务器内部错误","shows_marker":marker in reply.text(),"no_store":"no-store" in reply.headers.get("cache-control",""),"logged":any(marker in f.read_text(encoding="utf-8",errors="replace") for f in (site/"runtime").rglob("*.log"))}), flush=True)
         assert marker not in reply.text(), "production HTTP 500 returned the internal exception message"
         assert reply.json()["msg"]=="服务器内部错误", "production response did not use the generic error"
         assert "no-store" in reply.headers.get("cache-control",""), "production errors must not be cached"
@@ -599,7 +878,7 @@ remotePort = {target}
         request(pctx.request,base,"/admin/auth/profile",status=401)
 
     def mobile():
-        ph=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+        ph=browser.new_page(viewport={"width":390,"height":844},is_mobile=os.environ.get("QA_ENGINE")!="firefox",has_touch=True)
         try:
             ph.goto(base+"/")
             expect(ph.locator(".home-view")).to_be_visible()
@@ -629,7 +908,24 @@ remotePort = {target}
     run("UI26","Public-site sign-out revokes shared session",public_logout,("UI09",))
     run("UI27","Captcha UI and invalid code rejection",captcha,("UI03",))
     run("UI28","Invitation cannot be reused",repeated_invite,("UI09",))
+    run("UI29","Edit and reload user",edit_user,("UI05",))
+    run("UI30","User deletion dialog, disable and restore",delete_user,("UI05",))
+    run("UI31","Change password, revoke and reauthenticate",password_flow,("UI03",))
+    run("UI32","Current administrator is protected",self_protect,("UI03",))
+    run("UI33","Community rejection form and visibility",reject_node,("UI09","UI03"))
+    run("UI34","Batch invitation boundaries",invitation_limits,("UI07",))
+    run("UI35","Withdraw unused invite, protect used one",invitation_remove,("UI34","UI09"))
+    run("UI36","Favicon upload and removal",favicon_flow,("UI03",))
+    run("UI37","Node telemetry and revision history",node_metrics,("UI11",))
+    run("UI38","Closed and open registration",registration_settings,("UI07",))
+    run("UI39","Operator UI and permissions",operator,("UI03",))
+    run("UI40","Revision conflict and live data",config_conflict,("UI11",))
     run("UI18","Two-factor enrolment and browser verification",factor,("UI09","UI03"))
+    run("UI41","Authenticator removal and re-login",unbind,("UI18",))
+    run("OP01","Linux environment diagnostics",lambda: cli("xfrp:doctor"))
+    run("OP02","Cleanup preview",cleanup_preview)
+    run("OP03","Key rotation preview",rotation_preview)
+    run("OP04","Rotate and decrypt credentials on SQLite copy",rotate_isolated)
     run("UI19","Audit page and history",audit,("UI03",))
     run("UI20","Production-mode error response and logging",error)
     run("UI21","SQLite backup and independent restore check",backup)
@@ -643,7 +939,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="xfrp-browser-qa-") as directory:
             with sync_playwright() as playwright, contextlib.ExitStack() as stack:
-                browser = playwright.chromium.launch()
+                browser = getattr(playwright, os.environ.get("QA_ENGINE","chromium")).launch()
                 stack.callback(browser.close)
                 try:
                     exercise(browser, Path(directory), stack)

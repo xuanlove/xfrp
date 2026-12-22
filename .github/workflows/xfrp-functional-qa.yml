@@ -1,4 +1,4 @@
-name: XFrp Chromium functional QA
+name: XFrp production browser acceptance
 on:
   push:
     branches: [qa/main-full-functional-20261203]
@@ -9,7 +9,13 @@ permissions:
   contents: read
 
 jobs:
-  chromium:
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    env:
+      QA_ENGINE: ${{ matrix.engine }}
     if: github.head_ref == 'qa/main-full-functional-20261203' || github.ref == 'refs/heads/qa/main-full-functional-20261203'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -43,12 +49,12 @@ jobs:
       - run: npm --prefix frp/web run build --workspaces --if-present
       - run: make -C frp build
       - run: pip install playwright
-      - run: python -m playwright install --with-deps chromium
-      - name: Exercise complete user journeys in Chromium
+      - run: python -m playwright install --with-deps ${{ matrix.engine }}
+      - name: Exercise production user journeys
         run: python -u web/tests/qa_browser.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: xfrp-browser-functional-qa
+          name: xfrp-browser-functional-qa-${{ matrix.engine }}
           path: xfrp-browser-qa.json
           if-no-files-found: ignore
