@@ -41,7 +41,7 @@ export function updateUser(id: number, payload: UserPayload) {
   return http.put<User>(`/admin/users/${id}`, payload)
 }
 
-// 删除用户
-export function deleteUser(id: number) {
+// 保留现有 DELETE 接口，服务端只将账号置为禁用。
+export function disableUser(id: number) {
   return http.delete<void>(`/admin/users/${id}`)
 }

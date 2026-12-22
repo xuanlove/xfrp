@@ -210,6 +210,40 @@ echo json_encode([
     return database
 
 
+def verify_key_rotation(site, database):
+    """Rotate a restored site's keys before the first Web request creates runtime."""
+    shutil.copy2(ROOT / "web/think", site / "think")
+    command = [*PHP, "think", "xfrp:key-rotate"]
+    runtime = site / "runtime"
+    lock = runtime / "key-rotate.lock"
+
+    def snapshot():
+        with contextlib.closing(sqlite3.connect(database)) as db:
+            fields = db.execute(
+                "SELECT api_password_encrypted, node_token_encrypted, admin_secret_encrypted "
+                "FROM xfrp_nodes WHERE id = ?", (NODE_ID,),
+            ).fetchone()
+        return (site / ".env").read_bytes(), fields
+
+    before = snapshot()
+    subprocess.run([*command, "--dry-run"], cwd=site, capture_output=True, check=True, timeout=30)
+    assert snapshot() == before and not runtime.exists()
+    subprocess.run([*command, "--yes"], cwd=site, capture_output=True, check=True, timeout=30)
+    after = snapshot()
+    assert lock.is_file() and before[0] != after[0]
+    assert all(old != new for old, new in zip(before[1], after[1]))
+
+    # A non-file lock path must stop rotation before any environment or data writes.
+    lock.unlink()
+    lock.mkdir()
+    try:
+        result = subprocess.run([*command, "--yes"], cwd=site, capture_output=True, timeout=30)
+        assert result.returncode == 1 and snapshot() == after
+    finally:
+        lock.rmdir()
+    print("Cold key rotation, dry run and lock failure checks passed")
+
+
 def check_status(database, version):
     with contextlib.closing(sqlite3.connect(database)) as db:
         row = db.execute(
@@ -285,6 +319,7 @@ def exercise(tmp, site, frps, frpc):
     http_port, dashboard, bind, vhost, remote, local = local_ports(6)
     base = f"http://127.0.0.1:{http_port}"
     database = seed_site(site, dashboard, bind)
+    verify_key_rotation(site, database)
     cert, key = tmp / "tls.crt", tmp / "tls.key"
     subprocess.run(
         ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",

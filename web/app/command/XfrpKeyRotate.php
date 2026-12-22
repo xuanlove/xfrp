@@ -130,12 +130,22 @@ class XfrpKeyRotate extends Command
 
         // 并发互斥：两个轮换进程同时执行会交错重加密（各自 newKey 不同），
         // 产生「A 加密 → B 用 A 的行做旧值再加密」的数据混乱。进程内 flock 互斥。
-        $lockFp = fopen(runtime_path() . 'key-rotate.lock', 'c');
-        if ($lockFp === false || !flock($lockFp, LOCK_EX | LOCK_NB)) {
-            $output->error('另一个密钥轮换进程正在运行，请勿并发执行');
-            if (is_resource($lockFp)) {
-                fclose($lockFp);
-            }
+        $runtime = runtime_path();
+        // 备份恢复后可能没有运行目录。创建失败时复查，兼容另一进程刚创建目录的情况。
+        if (!is_dir($runtime) && !@mkdir($runtime, 0750, true) && !is_dir($runtime)) {
+            $output->error("无法创建运行目录 {$runtime}，请检查路径及父目录权限");
+            return 1;
+        }
+        $lockFp = @fopen($runtime . 'key-rotate.lock', 'c');
+        if ($lockFp === false) {
+            $output->error("无法打开密钥轮换锁文件，请检查 {$runtime} 的写入权限及文件类型");
+            return 1;
+        }
+        if (!flock($lockFp, LOCK_EX | LOCK_NB, $wouldBlock)) {
+            fclose($lockFp);
+            $output->error($wouldBlock
+                ? '另一个密钥轮换进程正在运行，请勿并发执行'
+                : '无法锁定密钥轮换文件，请检查文件系统是否支持文件锁');
             return 1;
         }
 

@@ -191,7 +191,7 @@ class User extends BaseController
     }
 
     /**
-     * 删除用户（软处理：置 status=0 禁用，不删数据）
+     * 禁用用户（保留账号及历史记录）
      * DELETE /admin/users/:id
      */
     public function delete(): Response
@@ -206,9 +206,9 @@ class User extends BaseController
             return error('用户不存在', 404, null, 404);
         }
 
-        // 不可删除自己
+        // 不可禁用自己
         if ($user->id == $currentUser->id) {
-            return error('不能删除当前登录用户', 400);
+            return error('不能禁用当前登录用户', 400);
         }
 
         // admin 不可管理 superadmin
@@ -216,10 +216,9 @@ class User extends BaseController
             return error('权限不足，不能管理超级管理员', 403, null, 403);
         }
 
-        // 软删除：禁用账号
         $user->save(['status' => 0]);
 
-        AuditLogger::log('user', 'delete', [
+        AuditLogger::log('user', 'disable', [
             'user_id'     => $currentUser->id,
             'user_name'   => $currentUser->username,
             'target_type' => 'user',

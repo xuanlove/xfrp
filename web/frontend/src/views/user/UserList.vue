@@ -6,7 +6,7 @@ import {
   listUsers,
   createUser,
   updateUser,
-  deleteUser,
+  disableUser,
   type UserListQuery,
   type UserPayload,
 } from '@/api/user'
@@ -95,7 +95,7 @@ async function loadList() {
     const params: UserListQuery = { page: query.page, pageSize: query.pageSize }
     if (query.keyword) params.keyword = query.keyword
     if (query.role) params.role = query.role
-    if (query.status) params.status = query.status
+    if (query.status === 0 || query.status === 1) params.status = query.status
     const resp = await listUsers(params)
     list.value = resp.items || []
     total.value = resp.total || 0
@@ -193,23 +193,35 @@ async function handleSubmit() {
   }
 }
 
-// 删除用户
-async function handleDelete(row: User) {
+function canEdit(row: User) {
+  return auth.canManageUsers && (row.role !== 'superadmin' || auth.isSuperAdmin)
+}
+
+async function handleStatusChange(row: User) {
+  const disabling = row.status === 1
+  const action = disabling ? '禁用' : '启用'
+  const effect = disabling
+    ? '禁用后该用户将无法登录。账号和历史记录会保留，管理员可重新启用。'
+    : '启用后该用户可以使用原账号登录。'
   try {
     await ElMessageBox.confirm(
-      `确定要删除用户 "${row.username}" 吗？此操作不可恢复。`,
-      '危险操作',
-      { type: 'warning' }
+      `确定要${action}用户“${row.username}”吗？${effect}`,
+      `${action}用户`,
+      { type: disabling ? 'warning' : 'info', confirmButtonText: `确认${action}`, cancelButtonText: '取消' }
     )
   } catch {
     return
   }
   try {
-    await deleteUser(row.id)
-    ElMessage.success('删除成功')
+    if (disabling) {
+      await disableUser(row.id)
+    } else {
+      await updateUser(row.id, { status: 1 })
+    }
+    ElMessage.success(`用户已${action}`)
     loadList()
   } catch (e: any) {
-    ElMessage.error(e.message || '删除失败')
+    ElMessage.error(e.message || `${action}失败`)
   }
 }
 
@@ -280,8 +292,14 @@ onMounted(loadList)
         </el-table-column>
         <el-table-column label="操作" width="140" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="auth.canManageUsers" text type="primary" size="small" @click="handleEdit(row)">编辑</el-button>
-            <el-button v-if="auth.canManageUsers" text type="danger" size="small" @click="handleDelete(row)">删除</el-button>
+            <el-button v-if="canEdit(row)" text type="primary" size="small" @click="handleEdit(row)">编辑</el-button>
+            <el-button
+              v-if="canEdit(row) && row.id !== auth.user?.id"
+              text
+              :type="row.status === 1 ? 'danger' : 'primary'"
+              size="small"
+              @click="handleStatusChange(row)"
+            >{{ row.status === 1 ? '禁用' : '启用' }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -338,7 +356,7 @@ onMounted(loadList)
           </el-select>
         </el-form-item>
         <el-form-item label="状态" prop="status">
-          <el-select v-model="form.status" style="width: 100%">
+          <el-select v-model="form.status" :disabled="editingId === auth.user?.id" style="width: 100%">
             <el-option v-for="o in statusOptions" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
