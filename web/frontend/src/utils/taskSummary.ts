@@ -8,6 +8,10 @@ export const outcomes: Record<string, string> = {
 export function taskSummary(job: Pick<Job, 'type' | 'result' | 'error'>) {
   const r = job.result
   if (!r) return job.error || '—'
+  if (job.type === 'notification_delivery') {
+    const states: Record<string,string> = { accepted:'对端已接受', rejected:'未接受', uncertain:'投递不确定，禁止自动重发', skipped:'已跳过' }
+    return [r.channel === 'email' ? '邮件' : r.channel === 'webhook' ? 'Webhook' : '', states[r.delivery] || '等待回执', r.event_id].filter(Boolean).join(' · ')
+  }
   if (job.type === 'notify_audit_result') {
     if (r.delivery === 'uncertain') return '投递不确定，禁止自动重发'
     if (r.delivery === 'started') return '正在投递'

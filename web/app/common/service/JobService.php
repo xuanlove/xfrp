@@ -190,6 +190,8 @@ class JobService
             pcntl_alarm($timeout);
         }
         try {
+            // A long-lived worker must see the current monitor and notification settings.
+            SettingService::flushCache();
             $result = $handler->handle($job->payload, $job);
             self::checkDeadline($job);
             return $result;

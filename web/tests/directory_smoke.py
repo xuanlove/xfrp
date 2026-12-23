@@ -229,7 +229,23 @@ def exercise(site, base, api, sql, receiver, smtp):
     history=api(event+'?event_id='+item['event_id'])['items']
     assert [a['state'] for a in history]==['accepted','uncertain'] and len(receiver.received)==4
     assert receiver.received[3][0]['X-XFrp-Event-ID']==item['event_id']
+    assert len({row['event_id'] for row in history})==1 and history[0]['operator_name']=='admin'
     print('SMTP accept/refusal, unsigned/signed webhook, timeout, no replay and confirmed resend passed')
+    smtp.accept=True
+    next_id=int(api(nodes,'a-user',{**fields,'name':'DeliveryFixture'})['id'])
+    api(nodes+'/'+str(next_id)+'/approve','admin',dict(revision=1))
+    work()
+    work()
+    headers, body=receiver.received[-1]
+    payload=json.loads(body)
+    assert payload['event']=='node_audit_result' and payload['node']['id']==next_id
+    assert 'email' not in payload['node'] and smtp.accepted==2
+    entries=api(event+'?event_id='+headers['X-XFrp-Event-ID'])['items']
+    assert {x['channel'] for x in entries}=={'webhook','email'}
+    for x in entries:
+        assert x['state']=='accepted' and x['node_id']==next_id
+        assert api('/admin/jobs/'+str(x['job_id']))['result']['delivery']=='accepted'
+    print('One review event delivered to both channels with independent task receipts')
 
 
 if __name__ == '__main__':

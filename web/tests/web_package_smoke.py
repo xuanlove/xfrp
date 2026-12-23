@@ -123,6 +123,16 @@ def exercise(site, driver, legacy):
             eventually(lambda: page("/"), "new site")
             request(base + "/admin/auth/password", "PUT", {"old_password": initial, "new_password": updated}, login(initial))
             admin = login(updated)
+            entry = request(base + "/admin/public-nodes", "POST",
+                            dict(name="directory-fixture", server_addr="relay.example.org", server_port=7000), admin)
+            directory_id = int(entry["id"])
+            def verify_directory(headers):
+                row = request(base + f"/admin/public-nodes/{directory_id}", headers=headers)
+                assert row["revisions"][0]["after"]["name"] == "directory-fixture"
+                public = request(base + f"/api/public/nodes/{directory_id}")
+                assert public["quality"]["day"]["samples"] == 0
+                assert "items" in request(base + "/admin/notifications", headers=headers)
+            verify_directory(admin)
             node = request(base + "/admin/nodes", "POST", dict(name="package-fixture", server_addr="127.0.0.1",
                            server_port=offline, api_base_url=f"http://127.0.0.1:{offline}",
                            api_user="local", api_password="fixture-key"), admin)
@@ -146,7 +156,10 @@ def exercise(site, driver, legacy):
             environment.write_text(environment.read_text().replace(schemas[0], db))
         with serve():
             eventually(lambda: page("/"), "restored site")
-            assert request(base + f"/admin/jobs/{job}", headers=login(updated))["status"] == "completed"
+            restored = login(updated)
+            assert request(base + f"/admin/jobs/{job}", headers=restored)["status"] == "completed"
+            verify_directory(restored)
+            print(driver, "directory history, sample queries and notification tables verified after restore")
         if legacy:
             if driver == "sqlite":
                 with contextlib.closing(sqlite3.connect(saved / "v0701.sqlite")) as before:

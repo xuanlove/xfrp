@@ -605,6 +605,7 @@ class PublicNode extends BaseController
             $event = PublicReview::decide($node, $version, $status, trim((string) $this->request->post('audit_remark', '')),
                 (int) $actor->id, $actor->username);
         } catch (\DomainException $e) {
+            $this->trace($node, 'decide_conflict', ['revision' => $version, 'reason' => $e->getMessage()]);
             return error($e->getMessage(), 409);
         }
         $this->trace($node, $status, ['revision' => $version, 'event_id' => $event]);
@@ -627,6 +628,7 @@ class PublicNode extends BaseController
         try {
             $seq = PublicReview::submit($node, $data, $version);
         } catch (\DomainException $e) {
+            $this->trace($node, 'revise_conflict', ['revision' => $version, 'reason' => $e->getMessage()]);
             return error($e->getMessage(), 409);
         }
         $this->trace($node, 'revise', ['revision' => $seq]);
@@ -654,6 +656,7 @@ class PublicNode extends BaseController
         AuditLogger::log('public_node', $action, [
             'user_id' => $user->id, 'user_name' => $user->username, 'target_type' => 'public_node',
             'target_id' => (string) $node->id, 'description' => $node->name . ' / ' . $action, 'detail' => $detail,
+            'status' => str_ends_with($action, '_conflict') ? 'failed' : 'success',
         ]);
     }
 

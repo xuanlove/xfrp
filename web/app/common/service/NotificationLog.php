@@ -86,14 +86,16 @@ final class NotificationLog
             'state' => $active ? 'queued' : 'skipped', 'detail' => $active ? '等待处理' : '渠道未启用',
         ]);
         if ($active) {
-            $job = JobService::push('notification_delivery', ['attempt_id' => (int) $id, 'node_id' => $fields['node_id']]);
+            $job = JobService::push('notification_delivery', ['attempt_id' => (int) $id, 'node_id' => $fields['node_id'], 'operator_name' => $actor]);
             Db::name('notification_attempts')->where('id', $id)->update(['job_id' => $job]);
         }
     }
 
     public static function resend(int $id, User $actor): void
     {
-        $row = Db::name('notification_attempts')->where('id', $id)->lock(true)->find();
+        $table = Db::connect()->getConfig('prefix') . 'notification_attempts';
+        Db::execute("UPDATE {$table} SET attempt_no=attempt_no WHERE id=?", [$id]);
+        $row = Db::name('notification_attempts')->where('id', $id)->find();
         if (!$row || !in_array($row['state'], ['rejected','uncertain'], true)
             || ($row['state'] === 'uncertain' && !$row['finished_at'] && time() - $row['started_at'] < 90)) {
             throw new DomainException('请核对投递状态，当前不能补发');
@@ -106,6 +108,7 @@ final class NotificationLog
         $fields = array_intersect_key($row, array_flip(['event_id','event_type','node_id','channel','destination','payload_json']));
         $fields['attempt_no'] = (int) $n + 1;
         self::insert($fields, $actor->username, true);
+        Db::name('notification_attempts')->where('id', $id)->update(['payload_json'=>'{}']);
     }
 
     public static function signed(): bool
@@ -143,6 +146,7 @@ final class NotificationLog
         }
         Db::name('notification_attempts')->where('id', $id)->update([
             'state' => $state, 'detail' => $detail, 'finished_at' => date('Y-m-d H:i:s'),
+            'payload_json' => $state === 'accepted' ? '{}' : $row['payload_json'],
         ]);
         return ['delivery' => $state, 'event_id' => $row['event_id'], 'channel' => $row['channel']];
     }
