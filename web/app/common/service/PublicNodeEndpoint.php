@@ -5,6 +5,16 @@ namespace app\common\service;
 
 final class PublicNodeEndpoint
 {
+    /** Check literals at submission. Resolve and pin all DNS answers again before any network request. */
+    public static function validateHost(string $host): void
+    {
+        $host = trim($host, '[]');
+        if (filter_var($host, FILTER_VALIDATE_IP) ? !self::isGlobalAddress($host)
+            : !preg_match('/^(?=.{1,253}$)(?=.*[a-z])(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9\-]{0,61}[a-z0-9])?\.?$/iD', $host)) {
+            throw new \DomainException('公共节点必须使用公网地址或完整域名');
+        }
+    }
+
     public static function resolve(string $host): string
     {
         if (str_starts_with($host, '[') && str_ends_with($host, ']')) {

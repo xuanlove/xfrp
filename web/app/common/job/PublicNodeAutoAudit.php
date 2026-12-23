@@ -24,7 +24,7 @@ class PublicNodeAutoAudit implements JobHandler
         if (!$node) {
             return ['status' => 'skipped', 'error' => '节点不存在或已删除'];
         }
-        if ($node->audit_status !== 'pending') {
+        if (!\app\common\service\PublicReview::pending($node)) {
             return [
                 'status' => 'skipped',
                 'error'  => '节点当前状态为 ' . $node->audit_status . '，无需自动审核',

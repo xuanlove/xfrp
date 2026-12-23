@@ -79,6 +79,7 @@ watch(
           <router-link to="/" class="public-nav__link">节点列表</router-link>
           <router-link to="/install" class="public-nav__link">安装</router-link>
           <template v-if="currentUser">
+            <a href="/admin/public-nodes?mine=1" class="public-nav__link">我的提交</a>
             <span class="public-nav__user">
               {{ currentUser.nickname || currentUser.username }}
             </span>

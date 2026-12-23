@@ -86,16 +86,16 @@ export function getPendingPublicNodes(params?: { page?: number; pageSize?: numbe
 }
 
 // 审核通过
-export function approvePublicNode(id: number, auditRemark?: string) {
+export function approvePublicNode(id: number, revision: number, auditRemark?: string) {
   return http.post<PublicNode>(`/admin/public-nodes/${id}/approve`, {
-    audit_remark: auditRemark,
+    revision, audit_remark: auditRemark,
   })
 }
 
 // 审核拒绝
-export function rejectPublicNode(id: number, auditRemark: string) {
+export function rejectPublicNode(id: number, revision: number, auditRemark: string) {
   return http.post<PublicNode>(`/admin/public-nodes/${id}/reject`, {
-    audit_remark: auditRemark,
+    revision, audit_remark: auditRemark,
   })
 }
 
@@ -112,9 +112,9 @@ export function refreshPublicNodeToken(id: number) {
 }
 
 // AI 审核公共节点（autoApply=true 时自动通过/拒绝，直接改变状态）
-export function aiAuditPublicNode(id: number, autoApply = false) {
+export function aiAuditPublicNode(id: number, revision: number, autoApply = false) {
   return http.post<AiAuditResult>(`/admin/public-nodes/${id}/ai-audit`, {
-    auto_apply: autoApply,
+    revision, auto_apply: autoApply,
   })
 }
 

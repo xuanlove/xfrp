@@ -32,7 +32,8 @@ class JobService
         'public_node_recheck' => \app\common\job\PublicNodeRecheck::class,
         'public_node_auto_audit_batch'  => PublicNodeAutoAuditBatch::class,
         'public_node_auto_audit'        => PublicNodeAutoAudit::class,
-        'notify_audit_result'           => NotifyAuditResult::class,
+        'notify_audit_result'           => NotifyAuditResult::class, // pre-upgrade jobs
+        'notification_delivery'         => \app\common\job\NotificationDelivery::class,
         'node_health_check_batch'       => NodeHealthCheckBatch::class,
         'public_node_health_check_batch'=> PublicNodeHealthCheckBatch::class,
         'dashboard_token_refresh_batch' => DashboardTokenRefreshBatch::class,

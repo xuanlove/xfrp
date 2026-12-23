@@ -71,13 +71,14 @@ class MailService
 
         $result = curl_exec($ch);
         $err    = curl_error($ch);
+        $code   = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         if (PHP_MAJOR_VERSION < 8) {
             curl_close($ch);
         }
         fclose($tmp);
 
         if ($result === false) {
-            throw new \RuntimeException('邮件发送失败：' . $err);
+            throw new \RuntimeException('邮件发送失败：' . $err, $code);
         }
     }
 

@@ -1,4 +1,4 @@
-name: Staged rollout browser acceptance
+name: Rollout and public directory browser acceptance
 on:
   pull_request:
     branches: [main]
@@ -45,10 +45,14 @@ jobs:
       - run: composer install --no-interaction --prefer-dist
         working-directory: web
       - run: npm --prefix web/frontend ci
-      - run: npm --prefix web/frontend run build
+      - run: npm --prefix web/frontend run build:all
       - run: python -m pip install playwright
       - run: python -m playwright install --with-deps ${{ matrix.engine }}
       - name: Check role restrictions, pilot failure, continuation and rollback
         env:
           QA_ENGINE: ${{ matrix.engine }}
         run: python -u web/tests/rollout_browser.py
+      - name: Check directory, version review and delivery receipts
+        env:
+          QA_ENGINE: ${{ matrix.engine }}
+        run: python -u web/tests/directory_browser.py

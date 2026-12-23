@@ -5,7 +5,6 @@ namespace app\common\service;
 
 use app\common\model\PublicNode as PublicNodeModel;
 use think\facade\Db;
-use think\facade\Log;
 
 /**
  * 公共节点可用性监控服务
@@ -19,7 +18,7 @@ use think\facade\Log;
  *  - 状态变更 Webhook 通知（复用 notify_webhook 配置）
  *
  * 与 NodeMonitorService 的差异：
- *  - 不写统计快照表（公共节点为轻量目录，状态与计数直接更新到行）
+ *  - 单独记录七天内的有效 TCP 巡检样本
  *  - 状态词汇不同（online/offline vs healthy/degraded/down）
  *  - 按 frp_type 区分检测深度（官方 frp 节点无 API 凭据，仅 TCP 探测）
  *
@@ -34,7 +33,7 @@ class PublicNodeMonitorService
     public function checkNode(PublicNodeModel $node, ?array $monitorConfig = null): array
     {
         $config = $monitorConfig ?? (new SettingService())->getMonitorConfig();
-        $checker = new NodeHealthChecker();
+        $checker = $this->checker();
 
         // NodeHealthChecker::checkNode 期望 api_password_encrypted 字段
         // 公共节点表使用 api_password（已加密存储），需映射
@@ -103,14 +102,20 @@ class PublicNodeMonitorService
 
         // 状态更新 + 统计字段填充放同一事务：保证状态与 proxy_count / traffic
         // 快照的一致性（任一步失败整体回滚，下轮检测重新判定）。
-        Db::transaction(function () use ($node, $updateData) {
-            $node->save($updateData);
+        Db::transaction(function () use ($node, $updateData, $raw, $config, $changed, $old, $newStatus) {
+            $fresh = PublicNodeModel::where('id', $node->id)->lock(true)->find();
+            if (!$fresh || $fresh->server_addr !== $node->server_addr || $fresh->server_port !== $node->server_port
+                || $fresh->status !== $old || (int) $fresh->check_failures !== (int) $node->check_failures) {
+                throw new \RuntimeException('巡检期间节点已变更，已丢弃本次结果');
+            }
+            $fresh->save($updateData);
+            if ($fresh->audit_status === 'approved' && $config['enabled']) {
+                DirectoryQuality::record($fresh, $raw, time());
+            }
+            if ($changed && $config['notify_enabled'] && $old !== 'unknown') {
+                NotificationLog::status($fresh, $old, $newStatus);
+            }
         });
-
-        // 状态变更通知（只通知上下线；unknown 首检不告警）
-        if ($changed && $config['notify_enabled'] && $old !== 'unknown') {
-            $this->notifyStatusChange($node, $old, $newStatus);
-        }
 
         return [
             'id'             => (int) $node->id,
@@ -216,61 +221,8 @@ class PublicNodeMonitorService
         return 0;
     }
 
-    /**
-     * 状态变更 Webhook 通知（上下线告警）
-     * 复用 notify_webhook 配置；通知失败不影响监控流程。
-     */
-    protected function notifyStatusChange(PublicNodeModel $node, string $oldStatus, string $newStatus): void
+    protected function checker(): NodeHealthChecker
     {
-        try {
-            $config = (new SettingService())->getNotifyConfig();
-            if (!$config['webhook_enabled'] || $config['webhook_url'] === '') {
-                return;
-            }
-
-            $payload = json_encode([
-                'event'       => 'public_node_status_change',
-                'node'        => [
-                    'id'       => (int) $node->id,
-                    'name'     => (string) $node->name,
-                    'tag'      => (string) $node->tag,
-                    'region'   => (string) ($node->region ?? ''),
-                    'addr'     => (string) $node->server_addr . ':' . (string) $node->server_port,
-                    'frp_type' => (string) ($node->frp_type ?? 'frp'),
-                ],
-                'old_status'  => $oldStatus,
-                'new_status'  => $newStatus,
-                'occurred_at' => date('Y-m-d H:i:s'),
-            ], JSON_UNESCAPED_UNICODE);
-
-            $ch = curl_init($config['webhook_url']);
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_POST           => true,
-                CURLOPT_POSTFIELDS     => $payload,
-                CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
-                CURLOPT_TIMEOUT        => 5,
-                CURLOPT_CONNECTTIMEOUT => 3,
-            ] + HttpClientSecurity::tlsOptions());
-            $raw      = curl_exec($ch);
-            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            $err      = curl_error($ch);
-            if (PHP_MAJOR_VERSION < 8) {
-                curl_close($ch);
-            }
-            if ($raw === false || $httpCode >= 400) {
-                Log::error(sprintf(
-                    '公共节点 Webhook 通知失败（node=%s %s→%s）：HTTP %d，%s',
-                    (string) $node->name,
-                    $oldStatus,
-                    $newStatus,
-                    $httpCode,
-                    $err ?: '响应异常'
-                ));
-            }
-        } catch (\Throwable $e) {
-            // 通知失败不影响监控主流程，但必须留痕可查
-            Log::error('公共节点 Webhook 通知异常：' . $e->getMessage());
-        }
+        return new NodeHealthChecker();
     }
 }

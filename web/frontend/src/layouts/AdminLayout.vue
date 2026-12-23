@@ -210,6 +210,10 @@ onMounted(() => {
           <el-icon><Key /></el-icon>
           <template #title>两步验证</template>
         </el-menu-item>
+        <el-menu-item v-if="auth.isAdmin || auth.isSuperAdmin" index="/notifications">
+          <el-icon><Document /></el-icon>
+          <template #title>通知投递</template>
+        </el-menu-item>
         <el-menu-item v-if="auth.canManageSettings" index="/settings">
           <el-icon><Setting /></el-icon>
           <template #title>系统设置</template>

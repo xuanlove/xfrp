@@ -32,7 +32,7 @@ class NodeHealthChecker
         try {
             $address = $public ? PublicNodeEndpoint::resolve($host) : $host;
         } catch (\InvalidArgumentException $e) {
-            return ['ok' => false, 'latency_ms' => 0];
+            return ['ok' => false, 'latency_ms' => 0, 'invalid_target' => true];
         }
         $fp = @fsockopen(self::socketAddress($address), $port, $errno, $errstr, $timeout);
         if ($fp === false) {
@@ -312,7 +312,7 @@ class NodeHealthChecker
 
         // 综合状态判定
         if (!$tcp['ok']) {
-            $status = 'down';
+            $status = !empty($tcp['invalid_target']) ? 'unknown' : 'down';
         } elseif ($api['ok'] && $frpVerified) {
             $status = 'healthy';
         } else {

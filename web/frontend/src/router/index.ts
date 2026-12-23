@@ -111,6 +111,12 @@ const router = createRouter({
           meta: { title: '节点详情' },
         },
         {
+          path: 'notifications',
+          name: 'Notifications',
+          component: () => import('@/views/system/Notifications.vue'),
+          meta: { title: '通知投递', roles: ['superadmin', 'admin'] },
+        },
+        {
           path: 'public-nodes',
           name: 'PublicNodeList',
           component: () => import('@/views/public-node/PublicNodeList.vue'),
@@ -146,7 +152,7 @@ const router = createRouter({
           name: 'PublicNodeEdit',
           component: () => import('@/views/public-node/PublicNodeEdit.vue'),
           meta: {
-            title: '编辑公共节点',
+            title: '编辑公共节点', roles: ['superadmin', 'admin'],
           },
         },
         {

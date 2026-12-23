@@ -11,6 +11,8 @@ use app\common\model\NodeStat;
 use app\common\model\PublicNode as PublicNodeModel;
 use app\common\model\User as UserModel;
 use app\common\service\AuditLogger;
+use app\common\service\DirectoryQuality;
+use app\common\service\PublicReview;
 use app\common\service\AuthCookie;
 use app\common\service\ConfigDeployment;
 use app\common\service\PublicFields;
@@ -59,7 +61,10 @@ class PublicNode extends BaseController
 
         // 筛选 status：online / offline
         $status = (string) $request->get('status', '');
-        if (in_array($status, ['online', 'offline'], true)) {
+        $quality = new DirectoryQuality(time());
+        if ($status === 'recent') {
+            $quality->filter($query);
+        } elseif (in_array($status, ['online', 'offline'], true)) {
             $query->where('status', $status);
         }
 
@@ -85,8 +90,9 @@ class PublicNode extends BaseController
 
         // 按公开范围返回字段
         $items = [];
+        $stats = $quality->forNodes($paginator->items());
         foreach ($paginator->items() as $item) {
-            $items[] = $this->publicNodeData($item);
+            $items[] = $this->publicNodeData($item) + ['quality' => $stats[$item->id]];
         }
 
         return success([
@@ -178,7 +184,9 @@ class PublicNode extends BaseController
             return error('节点不存在或不可见', 404, null, 404);
         }
 
-        return success($this->publicNodeData($node));
+        return success($this->publicNodeData($node) + [
+            'quality' => (new DirectoryQuality(time()))->forNodes([$node])[$node->id],
+        ]);
     }
 
     /**
@@ -346,7 +354,12 @@ class PublicNode extends BaseController
         // 审核状态：admin/superadmin 直接通过并可见；其他角色待审核、不可见
         $isAdmin = in_array($user->role, ['superadmin', 'admin'], true);
 
-        $node = PublicNodeModel::create([
+        try {
+            \app\common\service\PublicNodeEndpoint::validateHost($serverAddr);
+        } catch (\DomainException $e) {
+            return error($e->getMessage(), 400);
+        }
+        $node = PublicReview::create([
             'name'              => (string) $data['name'],
             'tag'               => 'public',
             'region'            => (string) ($data['region'] ?? ''),

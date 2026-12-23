@@ -355,7 +355,22 @@ export interface ConfigHistory {
 export type AuditStatus = 'pending' | 'approved' | 'rejected'
 
 // 公共节点
+export interface DirectoryRevision {
+  revision: number
+  status: 'approved' | 'pending' | 'rejected' | 'withdrawn'
+  submitted_at: string
+  decided_at?: string
+  reviewer?: string
+  remark?: string
+  before: Record<string,string|number>
+  after: Record<string,string|number>
+  ai?: { approve: boolean | null; reason: string; risk_level: string }
+}
+
 export interface PublicNode {
+  review_seq: number
+  review_pending: number
+  revisions?: DirectoryRevision[]
   is_visible: number
   public_fields: number
   id: number

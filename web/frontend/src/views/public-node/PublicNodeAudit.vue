@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import RevisionHistory from './RevisionHistory.vue'
+const page = ref(1)
+const total = ref(0)
 // 社区提交审核
 import { onMounted, onUnmounted, ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
@@ -58,7 +61,8 @@ const batchProgress = computed(() => {
 async function loadList() {
   loading.value = true
   try {
-    const data = await getPendingPublicNodes({ page: 1, pageSize: 100 })
+    const data = await getPendingPublicNodes({ page: page.value, pageSize: 20 })
+    total.value = data.total
     list.value = Array.isArray(data?.items) ? data.items : []
   } catch (e: any) {
     ElMessage.error(e.message || '加载待审核列表失败')
@@ -86,7 +90,7 @@ async function handleViewDetail(row: PublicNode) {
 async function handleApprove(row: PublicNode) {
   try {
     await ElMessageBox.confirm(
-      `确定要通过节点 "${row.name}" 的审核吗？`,
+      `确认通过 "${row.name}" 的第 ${row.review_seq} 版？请先核对本次提交差异。`,
       '审核通过',
       { type: 'success' }
     )
@@ -94,7 +98,7 @@ async function handleApprove(row: PublicNode) {
     return
   }
   try {
-    await approvePublicNode(row.id)
+    await approvePublicNode(row.id, row.review_seq)
     ElMessage.success('已通过审核')
     loadList()
   } catch (e: any) {
@@ -116,7 +120,7 @@ async function handleReject(row: PublicNode) {
         inputValidator: (v: string) => !!v?.trim() || '请输入拒绝原因',
       }
     )
-    await rejectPublicNode(row.id, value.trim())
+    await rejectPublicNode(row.id, row.review_seq, value.trim())
     ElMessage.success('已拒绝')
     loadList()
   } catch (e: any) {
@@ -150,7 +154,7 @@ async function handleAiAudit(row: PublicNode) {
   aiResult.value = null
   aiResultNode.value = row
   try {
-    aiResult.value = await aiAuditPublicNode(row.id)
+    aiResult.value = await aiAuditPublicNode(row.id, row.review_seq)
   } catch (e: any) {
     ElMessage.error(e.message || 'AI 审核失败')
     aiResultVisible.value = false
@@ -165,7 +169,7 @@ async function handleApplyAiResult() {
   if (!aiResultNode.value) return
   applyingAi.value = true
   try {
-    const result = await aiAuditPublicNode(aiResultNode.value.id, true)
+    const result = await aiAuditPublicNode(aiResultNode.value.id, aiResultNode.value.review_seq, true)
     aiResult.value = result
     if (result.applied) {
       ElMessage.success(result.new_status === 'approved' ? 'AI 自动审核通过' : 'AI 自动审核拒绝')
@@ -308,6 +312,9 @@ onUnmounted(stopBatchPoll)
         </div>
       </div>
       <el-table :data="list" v-loading="loading" border stripe style="width: 100%">
+        <el-table-column label="本次提交与原版差异" min-width="300">
+          <template #default="{ row }"><RevisionHistory :node="row" compact /></template>
+        </el-table-column>
         <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
         <el-table-column prop="region" label="区域" width="100">
           <template #default="{ row }">{{ row.region || '-' }}</template>
@@ -389,6 +396,8 @@ onUnmounted(stopBatchPoll)
       </el-table>
     </el-card>
 
+    <el-pagination v-if="total>20" v-model:current-page="page" :total="total" :page-size="20" @current-change="loadList" layout="prev, pager, next" />
+
     <!-- 节点详情对话框 -->
     <el-dialog
       v-model="detailVisible"
@@ -398,6 +407,7 @@ onUnmounted(stopBatchPoll)
     >
       <div v-loading="detailLoading">
         <template v-if="detailNode">
+          <RevisionHistory :node="detailNode" />
           <el-descriptions :column="2" border>
             <el-descriptions-item label="节点名称">{{ detailNode.name }}</el-descriptions-item>
             <el-descriptions-item label="标签">

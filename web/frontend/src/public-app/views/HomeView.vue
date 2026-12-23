@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import QualityPanel from '../QualityPanel.vue'
 // 首页 - 公共节点列表
 import { onMounted, reactive, ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
@@ -32,7 +33,7 @@ const query = reactive<PublicNodeListQuery>({
 // 统计信息
 const stats = computed(() => {
   const official = list.value.filter((n) => n.tag === 'official').length
-  const online = list.value.filter((n) => n.status === 'online').length
+  const online = list.value.filter((n) => n.quality?.state === 'recent').length
   const totalProxies = list.value.reduce((sum, n) => sum + (n.proxy_count || 0), 0)
   return { official, online, totalProxies, total: total.value }
 })
@@ -283,7 +284,7 @@ onMounted(() => {
           <el-icon class="stat-card__icon" color="#67c23a"><CircleCheck /></el-icon>
           <div class="stat-card__content">
             <div class="stat-card__value">{{ stats.online }}</div>
-            <div class="stat-card__label">在线节点（当前页）</div>
+            <div class="stat-card__label">近期可用（当前页）</div>
           </div>
         </div>
       </el-card>
@@ -326,6 +327,7 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="query.status" placeholder="全部" clearable style="width: 120px">
+            <el-option label="近期可用" value="recent" />
             <el-option label="在线" value="online" />
             <el-option label="离线" value="offline" />
           </el-select>
@@ -337,6 +339,7 @@ onMounted(() => {
       </el-form>
     </el-card>
 
+    <p class="quality-help">平台 TCP 巡检反映服务器侧可达性，实际延迟请在本地试连。近期可用要求最近 24 小时至少 3 次有效巡检、覆盖率 ≥ 80%、可达率 ≥ 90%，且最近两轮间隔内有成功记录，当前无连续失败。</p>
     <!-- 节点列表 -->
     <el-card shadow="never" class="list-card">
       <div v-loading="loading">
@@ -357,11 +360,12 @@ onMounted(() => {
                 <el-tag :type="tagType(node.tag)" size="small" effect="dark">
                   {{ tagLabel(node.tag) }}
                 </el-tag>
-                <el-tag :type="statusType(node.status)" size="small">
+                <el-tag v-if="!['disabled','new','stale'].includes(node.quality?.state)" :type="statusType(node.status)" size="small">
                   {{ statusLabel(node.status) }}
                 </el-tag>
               </div>
             </div>
+            <QualityPanel :quality="node.quality" />
             <div class="node-card__body">
               <div class="node-card__row">
                 <el-icon><Location /></el-icon>
@@ -659,6 +663,7 @@ onMounted(() => {
   }
 }
 
+.quality-help{font-size:13px;line-height:1.65;color:var(--el-text-color-regular);margin:10px 0 16px}
 .filter-card {
   margin-bottom: 20px;
 }
