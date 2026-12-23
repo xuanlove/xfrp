@@ -210,6 +210,14 @@ transport.tls.keyFile = {json.dumps(key.as_posix())}
             call("save", {"id": trial}, 409)
             assert cfg.read_bytes() == original
             print("Loss of B after trial blocked persistence and preserved A")
+        with start(7):
+            verify(a)
+            if os.name != "nt":
+                nodes["A"].terminate()
+                assert nodes["A"].wait(timeout=8) == 0
+                eventually(lambda: not call()["connected"], "graceful shutdown of A")
+                assert cfg.read_bytes() == original
+                print("After losing B the client restarted on A; frps handled SIGTERM cleanly")
 
 
 if __name__ == "__main__":

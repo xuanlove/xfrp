@@ -433,7 +433,9 @@ func (svr *Service) Run(ctx context.Context) {
 		go svr.sshTunnelGateway.Run()
 	}
 
-	svr.HandleListener(svr.listener, false)
+	// Keep Run responsive to cancellation while the default listener is idle.
+	// Close below unblocks Accept, as for the other listeners.
+	go svr.HandleListener(svr.listener, false)
 
 	<-svr.ctx.Done()
 	// service context may not be canceled by svr.Close(), we should call it here to release resources
