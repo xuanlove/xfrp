@@ -104,19 +104,17 @@ webServer.port = %d
 
 		v1PortName := port.GenName("CompatCurrentV1")
 		v1ClientConf := tcpClientConfig("compat-current-v1", v1PortName, `
-transport.tls.insecureSkipVerify = true
 clientID = "compat-current-v1"
 transport.wireProtocol = "v1"
 `)
 
 		v2PortName := port.GenName("CompatCurrentV2")
 		v2ClientConf := tcpClientConfig("compat-current-v2", v2PortName, `
-transport.tls.insecureSkipVerify = true
 clientID = "compat-current-v2"
 transport.wireProtocol = "v2"
 `)
 
-		f.RunProcessesWithBinaries(
+		runWithTLS(f,
 			compatCtx.CurrentFRPSPath,
 			compatCtx.CurrentFRPCPath,
 			serverConf,
@@ -139,7 +137,7 @@ webServer.port = %d
 		portName := port.GenName("CompatBaselineFRPC")
 		clientConf := tcpClientConfig("tcp", portName, "")
 
-		f.RunProcessesWithBinaries(
+		runWithTLS(f,
 			compatCtx.CurrentFRPSPath,
 			compatCtx.BaselineFRPCPath,
 			serverConf,
@@ -152,9 +150,9 @@ webServer.port = %d
 
 	ginkgo.It("baseline frps accepts current frpc defaulting to v1", func() {
 		portName := port.GenName("CompatBaselineFRPS")
-		clientConf := tcpClientConfig("tcp", portName, "transport.tls.insecureSkipVerify = true")
+		clientConf := tcpClientConfig("tcp", portName, "")
 
-		f.RunProcessesWithBinaries(
+		runWithTLS(f,
 			compatCtx.BaselineFRPSPath,
 			compatCtx.CurrentFRPCPath,
 			consts.DefaultServerConfig,
@@ -167,11 +165,10 @@ webServer.port = %d
 	ginkgo.It("baseline frps handles current frpc forced to v2 according to baseline support", func() {
 		portName := port.GenName("CompatBaselineFRPSForcedV2")
 		clientConf := tcpClientConfig("tcp", portName, `
-transport.tls.insecureSkipVerify = true
 transport.wireProtocol = "v2"
 `)
 
-		_, clientProcesses := f.RunProcessesWithBinaries(
+		_, clientProcesses := runWithTLS(f,
 			compatCtx.BaselineFRPSPath,
 			compatCtx.CurrentFRPCPath,
 			consts.DefaultServerConfig,
@@ -202,7 +199,7 @@ var _ = ginkgo.Describe("[Compatibility: UDPDefault]", func() {
 
 	ginkgo.It("current frps exchanges UDP with baseline frpc using the default wire protocol", func() {
 		portName := port.GenName("CompatDefaultUDPBaselineFRPC")
-		f.RunProcessesWithBinaries(
+		runWithTLS(f,
 			compatCtx.CurrentFRPSPath,
 			compatCtx.BaselineFRPCPath,
 			consts.DefaultServerConfig,
@@ -213,7 +210,7 @@ var _ = ginkgo.Describe("[Compatibility: UDPDefault]", func() {
 
 	ginkgo.It("baseline frps exchanges UDP with current frpc defaulting to v1", func() {
 		portName := port.GenName("CompatDefaultUDPBaselineFRPS")
-		f.RunProcessesWithBinaries(
+		runWithTLS(f,
 			compatCtx.BaselineFRPSPath,
 			compatCtx.CurrentFRPCPath,
 			consts.DefaultServerConfig,
@@ -243,7 +240,7 @@ var _ = ginkgo.Describe("[Compatibility: UDPWireV2]", func() {
 	ginkgo.It("current frps exchanges v2-framed UDP with baseline frpc", func() {
 		portName := port.GenName("CompatV2UDPBaselineFRPC")
 		clientConf := udpClientConfig(portName, `transport.wireProtocol = "v2"`)
-		f.RunProcessesWithBinaries(
+		runWithTLS(f,
 			compatCtx.CurrentFRPSPath,
 			compatCtx.BaselineFRPCPath,
 			consts.DefaultServerConfig,
@@ -255,7 +252,7 @@ var _ = ginkgo.Describe("[Compatibility: UDPWireV2]", func() {
 	ginkgo.It("current frpc exchanges v2-framed UDP with baseline frps", func() {
 		portName := port.GenName("CompatV2UDPBaselineFRPS")
 		clientConf := udpClientConfig(portName, `transport.wireProtocol = "v2"`)
-		f.RunProcessesWithBinaries(
+		runWithTLS(f,
 			compatCtx.BaselineFRPSPath,
 			compatCtx.CurrentFRPCPath,
 			consts.DefaultServerConfig,
@@ -264,6 +261,18 @@ var _ = ginkgo.Describe("[Compatibility: UDPWireV2]", func() {
 		framework.NewRequestExpect(f).Protocol("udp").PortName(portName).Ensure()
 	})
 })
+
+// Use a fresh test CA in both directions. XFrp verifies the server by default,
+// while old upstream releases do not recognize XFrp's verification switch.
+func runWithTLS(f *framework.Framework, frps, frpc, server string, clients []string) (*process.Process, []*process.Process) {
+	cert, key, ca := f.LocalTLSFiles()
+	server = fmt.Sprintf("transport.tls.certFile = %q\ntransport.tls.keyFile = %q\n", cert, key) + server
+	configs := make([]string, len(clients))
+	for i, c := range clients {
+		configs[i] = fmt.Sprintf("transport.tls.trustedCaFile = %q\n", ca) + c
+	}
+	return f.RunProcessesWithBinaries(frps, frpc, server, configs)
+}
 
 func tcpClientConfig(proxyName string, remotePortName string, extra string) string {
 	return fmt.Sprintf(`

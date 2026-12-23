@@ -141,7 +141,7 @@ func listenUDP4(t *testing.T) *net.UDPConn {
 func dialQUICTest(ctx context.Context, t *testing.T, conn *net.UDPConn, addr net.Addr) *quic.Conn {
 	t.Helper()
 
-	tlsConfig, err := transport.NewClientTLSConfig("", "", "", addr.String())
+	tlsConfig, err := transport.NewClientTLSConfig("", "", "", addr.String(), true)
 	require.NoError(t, err)
 	tlsConfig.NextProtos = []string{quicTestNextProto}
 	quicConn, err := quic.Dial(ctx, conn, addr, tlsConfig, &quic.Config{

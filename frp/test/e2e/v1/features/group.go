@@ -335,6 +335,7 @@ var _ = ginkgo.Describe("[Feature: Group]", func() {
 			dashboardPort := f.AllocPort()
 			serverConf := consts.DefaultServerConfig + fmt.Sprintf(`
 			webServer.port = %d
+`+consts.DashboardAuthConfig+`
 			`, dashboardPort)
 			clientConf := consts.DefaultClientConfig
 
@@ -353,6 +354,7 @@ var _ = ginkgo.Describe("[Feature: Group]", func() {
 			adminPort := f.AllocPort()
 			clientConf += fmt.Sprintf(`
 			webServer.port = %d
+`+consts.DashboardAuthConfig+`
 
 			[[proxies]]
 			name = "foo"
@@ -423,6 +425,7 @@ var _ = ginkgo.Describe("[Feature: Group]", func() {
 			serverConf := consts.DefaultServerConfig + fmt.Sprintf(`
 			vhostHTTPPort = %d
 			webServer.port = %d
+`+consts.DashboardAuthConfig+`
 			`, vhostPort, dashboardPort)
 			clientConf := consts.DefaultClientConfig
 
@@ -465,6 +468,7 @@ var _ = ginkgo.Describe("[Feature: Group]", func() {
 			adminPort := f.AllocPort()
 			clientConf += fmt.Sprintf(`
 			webServer.port = %d
+`+consts.DashboardAuthConfig+`
 
 			[[proxies]]
 			name = "foo"

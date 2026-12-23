@@ -26,7 +26,7 @@ XFrp 基于 [frp](https://github.com/fatedier/frp) **二次开发**，保留原�
 
 - 同步上游 v0.70.1 至 v0.72.1 的传输、端口分配、连接释放和配置更新。双端协商成功时 UDP 和 SUDP 可使用二进制编码，旧客户端继续使用兼容格式。
 - frpc 默认校验服务端证书。配置了 `trustedCaFile` 时默认只信任指定 CA，设置 `transport.tls.useSystemCa = true` 后同时使用系统 CA。该选项与跳过验证互斥。
-- frpc 和 frps 可通过独立的 `metricsServer.port` 提供监控接口。默认关闭，开启时默认监听回环地址。监控认证与管理面板独立，端口和凭据变更需重启。
+- frpc 和 frps 可通过独立的 `metricsServer.port` 提供监控接口。默认关闭，开启时默认监听回环地址。监控认证与管理面板独立，端口和凭据变更需重启。健康检查仅访问 /healthz，读取 /metrics 或启用的 pprof 需配置独立的 metricsServer.user 和 metricsServer.password。
 - 源码内核升级不替换历史发行包。安装页默认使用已有 XFrp 正式包。要使用自编译的新版，请先在下载镜像中提供对应的 XFrp 包和校验文件，再向安装脚本传入 `--version 0.72.1`。上游原版二进制不包含 XFrp 管理扩展。
 
 

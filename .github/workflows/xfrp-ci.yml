@@ -76,6 +76,18 @@ jobs:
         env:
           CONCURRENCY: '4'
       - run: make -C frp e2e-compatibility-floor
+      - name: Verify both directions against the previous XFrp release
+        working-directory: frp
+        run: |
+          set -euo pipefail
+          previous="$RUNNER_TEMP/xfrp-0.71.0"
+          mkdir -p "$previous"
+          curl --fail --silent --show-error --location --retry 3 -o "$previous/archive.tar.gz" \
+            'https://github.com/xuanlove/xfrp/releases/download/v0.71.0/frp_0.71.0_linux_amd64.tar.gz'
+          echo "7e9bc3fae93769905d785321e935aedca0ef6f684a09a1c1a107aeeb15208a14  $previous/archive.tar.gz" | sha256sum --check
+          tar -xzf "$previous/archive.tar.gz" -C "$previous" --strip-components=1
+          BASELINE_FRPS_PATH="$previous/frps" BASELINE_FRPC_PATH="$previous/frpc" \
+            FRP_COMPAT_BASELINE_VERSION=0.71.0 ./hack/run-e2e-compatibility.sh
       - name: Record tested revision and artifact digests
         run: |
           {

@@ -195,6 +195,7 @@ func TestProtectedKeySetsCoverMaskedFields(t *testing.T) {
 		"xfrpReport.nodeToken",
 		"webServer.password",
 		"metricsServer.password",
+		"webServer.token",
 	}
 	for _, f := range maskedFields {
 		if !protectedMaskKeys[f] {
@@ -277,6 +278,24 @@ func TestRemoteCommitPreservesConfigurationTemplate(t *testing.T) {
 	retained, err := os.ReadFile(path)
 	if err != nil || string(retained) != string(original) {
 		t.Fatalf("template source changed: %q, %v", retained, err)
+	}
+}
+
+func TestMetricsServerChangesRequireRestart(t *testing.T) {
+	start, _, err := decodeServerConfig(map[string]any{"bindPort": 7000, "metricsServer": map[string]any{"port": 7620, "password": "initial"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svr := &Service{cfg: &start}
+	next := start
+	next.MetricsServer.Port = 7621
+	next.MetricsServer.Password = "updated"
+	state := svr.prepareConfig(next, nil)
+	if !state.RestartRequired || state.Config.MetricsServer.Port != 7620 || state.Config.MetricsServer.Password != "initial" {
+		t.Fatal("changes to the metrics listener must wait for restart")
+	}
+	if _, _, err = decodeServerConfig(map[string]any{"bindPort": 7000, "metricsServer": map[string]any{"port": 7000}}); err == nil {
+		t.Fatal("expected conflict with the control listener")
 	}
 }
 

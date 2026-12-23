@@ -234,15 +234,17 @@ var _ = ginkgo.Describe("[Feature: BinaryUDPPacket]", func() {
 
 	ginkgo.It("wss", func() {
 		wssPort := f.AllocPort()
+		certPath, keyPath, caPath := f.LocalTLSFiles()
 		runClientServerTest(f, &generalTestConfigures{
 			clientPrefix: fmt.Sprintf(`
 			serverAddr = "127.0.0.1"
 			serverPort = %d
 			loginFailExit = false
 			transport.protocol = "wss"
+			transport.tls.trustedCaFile = "%s"
 			transport.wireProtocol = "v2"
 			log.level = "trace"
-			`, wssPort),
+			`, wssPort, caPath),
 			client2: fmt.Sprintf(`
 			[[proxies]]
 			name = "wss2ws"
@@ -250,8 +252,10 @@ var _ = ginkgo.Describe("[Feature: BinaryUDPPacket]", func() {
 			remotePort = %d
 			[proxies.plugin]
 			type = "https2http"
+			crtPath = "%s"
+			keyPath = "%s"
 			localAddr = "127.0.0.1:{{ .%s }}"
-			`, wssPort, consts.PortServerName),
+			`, wssPort, certPath, keyPath, consts.PortServerName),
 			testDelay: 10 * time.Second,
 		})
 	})

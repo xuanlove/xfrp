@@ -65,7 +65,7 @@ func TestNewServiceReleasesWebServerOnMetricsServerFailure(t *testing.T) {
 func TestServiceMetricsServerLifecycle(t *testing.T) {
 	svr, err := NewService(ServiceOptions{
 		Common: &v1.ClientCommonConfig{
-			LoginFailExit: new(false), MetricsServer: v1.MetricsServerConfig{Port: getFreeTCPPort(t)},
+			LoginFailExit: new(false), MetricsServer: v1.MetricsServerConfig{Port: getFreeTCPPort(t), User: "monitor", Password: "test-pass"},
 		},
 		ConfigSourceAggregator: source.NewAggregator(source.NewConfigSource()),
 		ConnectorCreator: func(context.Context, *v1.ClientCommonConfig) Connector {
@@ -88,9 +88,15 @@ func TestServiceMetricsServerLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NoError(t, resp.Body.Close())
 
-	// frpc serves Go runtime metrics only, and no credentials are configured
-	// here, so this endpoint is reachable without authentication.
-	resp, err = client.Get("http://" + address + "/metrics")
+	// Only the health endpoint is public. Exercise the XFrp credentials path.
+	req, err := http.NewRequest(http.MethodGet, "http://"+address+"/metrics", nil)
+	require.NoError(t, err)
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	req.SetBasicAuth("monitor", "test-pass")
+	resp, err = client.Do(req)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	body, err := io.ReadAll(resp.Body)

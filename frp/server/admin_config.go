@@ -296,6 +296,7 @@ var protectedMaskKeys = map[string]bool{
 	"xfrpReport.nodeToken":   true,
 	"webServer.password":     true,
 	"metricsServer.password": true,
+	"webServer.token":        true,
 }
 
 // deepMergeMap recursively merges src into dst. For keys present in both:

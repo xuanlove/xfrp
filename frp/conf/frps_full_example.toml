@@ -88,7 +88,7 @@ enablePrometheus = true
 # Port 0 disables it. The default address only accepts local connections.
 metricsServer.addr = "127.0.0.1"
 metricsServer.port = 0
-# Credentials and TLS are independent of webServer; /healthz stays anonymous.
+# Set separate credentials to access /metrics and pprof. Only /healthz stays anonymous.
 # metricsServer.user = "monitor"
 # metricsServer.password = "change-me"
 # metricsServer.tls.certFile = "metrics.crt"

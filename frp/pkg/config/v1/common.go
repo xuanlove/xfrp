@@ -106,7 +106,7 @@ type TLSConfig struct {
 	TrustedCaFile string `json:"trustedCaFile,omitempty"`
 	// UseSystemCa enables server certificate verification using system CAs.
 	// If TrustedCaFile is also set, its certificates are added to the system CA pool.
-	// Only supported in frpc's transport.tls. With neither trust source, frpc skips verification.
+	// Only supported in frpc's transport.tls. XFrp uses system trust by default when no CA file is set.
 	UseSystemCa bool `json:"useSystemCa,omitempty"`
 	// ServerName specifies the custom server name of tls certificate. By
 	// default, server name if same to ServerAddr.
