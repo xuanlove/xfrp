@@ -170,7 +170,7 @@ final class ConfigDeployment
             });
 
             $status = $requiresRestart ? 'pending' : 'applied';
-            if ($requiresRestart) {
+            if ($requiresRestart && $reserveRollout === null) {
                 $restartRequested = (bool) ($client->restartAdmin($secret)['data']['restarting'] ?? false);
                 if (!$restartRequested) {
                     $error = '节点未确认已安排重启';

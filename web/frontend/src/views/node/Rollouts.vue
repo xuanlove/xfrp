@@ -26,7 +26,8 @@ const labels: Record<string, string> = {
 }
 const active = computed(() => !!plan.value && ['previewing', 'running', 'rolling_back', 'verifying'].includes(plan.value.state))
 const current = computed(() => plan.value?.items.find(i => i.id === plan.value?.current))
-const canBack = computed(() => plan.value && ['completed','waiting','paused','rollback_done'].includes(plan.value.state))
+const canBack = computed(() => plan.value && current.value?.status !== 'uncertain'
+  && ['completed','waiting','paused','rollback_done'].includes(plan.value.state))
 const canSelect = (i: api.Target) => canBack.value && i.direction === 'apply' && ['applied','probe_failed'].includes(i.status)
 const nodeName = (id: number) => list.value.nodes.find(i => i.id === id)?.name || '节点 #' + id
 const batch = (n: number) => n === 0 ? 1 : Math.floor((n-1) / form.batch_size) + 2
@@ -170,7 +171,7 @@ function command(action: string, title: string) {
       <el-alert v-if="plan.job_status === 'failed'" type="error" :closable="false" title="队列步骤失败。检查权限和 Worker，再恢复任务。已登记版本只做复核。" />
       <el-alert v-else-if="active" type="info" :closable="false" :title="'默认队列任务 #' + plan.job_id + ' · ' + current?.name + '。页面会自动刷新，长时间未更新请检查 Worker。'" />
       <el-alert v-if="plan.state === 'blocked'" type="error" :closable="false" title="预检未通过，未下发任何节点。处理下表中的问题后重新创建变更。" />
-      <el-alert v-if="plan.state === 'paused'" type="warning" :closable="false" title="已停止后续调度。请核对失败节点和未执行清单，结果未知时只复核，不重复下发。" />
+      <el-alert v-if="plan.state === 'paused'" type="warning" :closable="false" title="已停止后续调度。请核对失败节点和未执行清单，结果未知时请先复核。系统不会重复下发，复核前不能发起回滚。" />
       <div class="scroll"><table>
         <thead><tr><th>批次 / 节点</th><th>基准 → 目标 / 回滚版本</th><th>允许端口变更</th><th>代理及验收</th><th>状态 / 记录</th><th v-if="canBack">回滚</th></tr></thead>
         <tbody><tr v-for="item in plan.items" :key="item.id">

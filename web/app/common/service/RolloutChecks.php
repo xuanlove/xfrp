@@ -28,7 +28,7 @@ final class RolloutChecks
     {
         return hash('sha256', json_encode([
             $node->id, $node->server_addr, $node->server_port, $node->api_base_url, $node->api_user,
-            $node->getOrigin('admin_secret_encrypted'), $node->getOrigin('node_token_encrypted'),
+            $node->getOrigin('api_password_encrypted'), $node->getOrigin('admin_secret_encrypted'), $node->getOrigin('node_token_encrypted'),
             self::probe((int) $node->id),
         ], JSON_THROW_ON_ERROR));
     }

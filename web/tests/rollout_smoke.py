@@ -230,7 +230,15 @@ def exercise(base, admin, site, sql, servers, relay, login):
     assert versions() == [1]*5
     print("Role, immutable fields, invalid ranges and impacted live proxies blocked", flush=True)
 
+    dash1, dash2 = [row[0] for row in sql("SELECT api_base_url FROM xfrp_nodes WHERE id IN (1,2) ORDER BY id")]
+    sql(f"UPDATE xfrp_nodes SET api_base_url='{dash1}' WHERE id=2")
+    try:
+        mismatch = wait(api(body={**spec, "node_ids": [2]}), "blocked")
+        assert "身份不符" in mismatch["items"][0]["message"], mismatch
+    finally:
+        sql(f"UPDATE xfrp_nodes SET api_base_url='{dash2}' WHERE id=2")
     group = api("/groups", {"name": "fleet", "node_ids": ids})
+    api(body={**spec, "node_ids": ids[::-1], "group_id": group["id"]}, code=409)
     p = api(body={**spec, "group_id": group["id"]})
     api(f"/groups/{group['id']}", method="DELETE")
     p = wait(p, "ready")
@@ -268,8 +276,28 @@ def exercise(base, admin, site, sql, servers, relay, login):
     print("Worker recovery, batch 2 conflict, batch 3 withheld and later manual version protected", flush=True)
 
     p = wait(api(body={**spec, "allowPorts": "1024-65535"}), "ready")
-    for expected in ("waiting", "waiting", "manual"):
-        p = wait(act(p, "start"), expected)
+    p = wait(act(p, "start"), "waiting")
+    p = act(p, "start")
+    tick()
+    # Lose trustworthy access after node 2 was sent, before the first verification.
+    assert versions() == [6, 4, 2, 1, 1]
+    sql(f"UPDATE xfrp_nodes SET api_base_url='{dash1}' WHERE id=2")
+    try:
+        p = wait(p, "paused")
+        assert p["current"] == 2 and p["items"][1]["status"] == "uncertain"
+        act(p, "rollback", 409, node_ids=[1])
+        act(p, "start", 409)
+        act(p, "resume", 409)
+    finally:
+        sql(f"UPDATE xfrp_nodes SET api_base_url='{dash2}' WHERE id=2")
+    eventually(lambda: json.loads(sql("SELECT value_json FROM xfrp_ops_signals WHERE signal_key='versions:2'")[0][0])
+               .get("applied") == 4, "node 2 heartbeat")
+    p = wait(act(p, "recheck"), "paused")
+    assert p["resumable"] and p["current"] == 3 and versions() == [6, 4, 2, 1, 1]
+    p = wait(act(p, "resume"), "waiting")
+    assert int(sql("SELECT COUNT(*) FROM xfrp_node_configs WHERE node_id=2")[0][0]) == 4
+    print("Identity mismatch blocked, uncertain receipt rechecked without resend, explicit resume passed", flush=True)
+    p = wait(act(p, "start"), "manual")
     assert relay(5) and p["current"] == 5
     act(p, "accept", code=409, node_id=5, note=" ")
     p = wait(act(p, "accept", node_id=5, note="Independent TCP echo verified"), "completed")

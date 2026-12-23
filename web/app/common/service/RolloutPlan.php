@@ -194,6 +194,9 @@ final class RolloutPlan
             }
             $p['state'] = 'running';
         } elseif ($action === 'rollback' && in_array($state, ['completed', 'waiting', 'paused', 'rollback_done'], true)) {
+            if (($p['items'][$ctx['queue'][0] ?? 0]['status'] ?? '') === 'uncertain') {
+                throw new DomainException('当前节点结果未知，请先复核后再发起回滚');
+            }
             $ctx['queue'] = self::ids($data['node_ids'] ?? null);
             foreach ($ctx['queue'] as $key) {
                 $item = $p['items'][$key] ?? null;
