@@ -2,7 +2,7 @@
 
 XFrp 基于 [frp](https://github.com/fatedier/frp) **二次开发**，保留原版全部内网穿透能力，并围绕「运维集中化」和「社区化场景」扩展了完整的管理能力：远程配置下发与回滚、心跳监控、节点一键安装、公共节点目录与社区审核、多角色 RBAC、2FA、异步任务队列、AI 审核、邮件 / Webhook 通知。
 
-- **已发布基线**：v0.70.1。本工作区包含尚未发布的第一阶段 Web 变更，升级前请阅读下方迁移说明。
+- **XFrp 版本**　[v0.71.0](https://github.com/xuanlove/xfrp/releases/tag/v0.71.0)。提供 17 个平台与架构组合的客户端和服务端包，以及预构建的 Web 安装包。升级前请阅读[安装与回退指南](web/deploy/INSTALL.md)。
 - **frp 上游基线**：0.70.1
 - **默认端口**：7000（frp bind）/ 7500（Dashboard）/ 8080（vhost HTTP）/ Web 后端按部署
 
@@ -262,10 +262,10 @@ make -f Makefile.cross-compiles
 
 # 打包发布包（自研工具解决 Windows tar 无法设置 0755 的问题）
 go build -o tools/xfrp-pack/xfrp-pack.exe tools/xfrp-pack/main.go
-tools/xfrp-pack/xfrp-pack.exe -version 0.70.1 -in release -out release/packages
+tools/xfrp-pack/xfrp-pack.exe -version 0.71.0 -in release -out release/packages
 ```
 
-发布包结构：`frp_0.70.1_<platform>/{frps,frpc,frps.toml,frpc.toml,LICENSE}`，二进制 `0755`、配置 `0644`；Linux/Darwin/FreeBSD/OpenBSD/Android → `tar.gz`，Windows → `zip`。
+发布包结构：`frp_0.71.0_<platform>/{frps,frpc,frps.toml,frpc.toml,LICENSE}`，二进制 `0755`、配置 `0644`；Linux/Darwin/FreeBSD/OpenBSD/Android → `tar.gz`，Windows → `zip`。
 
 > **必须在 `frp` 目录下运行** `xfrp-pack.exe` —— 它会从当前目录读取 `conf/frps.toml` / `conf/frpc.toml` / `LICENSE`。
 
@@ -633,7 +633,7 @@ allowPorts = [{ start = 1000, end = 2000 }, { single = 3000 }]
 | 参数 | 说明 |
 |------|------|
 | `--download-base <url>` | 发布包下载基址 |
-| `--version <ver>` | frps 版本号，默认 `0.70.1` |
+| `--version <ver>` | frps 版本号，默认 `0.71.0` |
 | `--install-dir <path>` | 安装目录，默认 `/usr/local/xfrp` |
 | `--bind-port <port>` | frps 监听端口 |
 | `--token <str>` | frpc 连接认证 token（留空随机） |
@@ -762,7 +762,7 @@ nohup php think xfrp:queue-work > runtime/queue.log 2>&1 &    # 必须长期运�
 
 ### 12. 升级 XFrp 时怎么保留数据？
 
-**第一阶段升级注意事项**
+**从 v0.70.1 升级的注意事项**
 
 1. 先用新版本执行 `php think xfrp:install --upgrade --preview-public`。该命令只读现有数据库，列出会保留原公开范围的节点，以及将停止匿名拉取配置的隐藏 official 节点。所有者和提交者账号仅供联系，历史匿名访问无法追溯到具体用户。请核对现有客户端，必要时改用节点认证或显式允许公开连接地址。
 2. 在维护窗口备份数据库、原配置与旧代码，暂停旧 Worker 和计划任务。执行 `php think xfrp:install --upgrade`。首次迁移保留已公开的自营节点、已通过审核且可见的社区节点的字段权限。新建、已删除或此前未公开的节点默认关闭敏感字段公开。
