@@ -12,7 +12,7 @@ import (
 func TestQuickPatchKeepsLocalTablesAndSources(t *testing.T) {
 	const prefix = "# original\r\nserverPort = 7000 # bind\r\nincludes = [\"more/*.toml\"]\r\n" +
 		"[auth]\r\ntoken = 'old' # note\r\n[transport]\r\ntcpMux = true\r\n[transport.tls] # CA\r\nenable = true\r\n"
-	const local = "[webServer]\r\nport = 7600\r\npassword = 'local'\r\n[store]\r\npath = 'local.json'\r\n" +
+	const local = "[metricsServer]\r\nport = 7601\r\npassword = 'monitor'\r\n[webServer]\r\nport = 7600\r\npassword = 'local'\r\n[store]\r\npath = 'local.json'\r\n" +
 		"[[proxies]]\r\nname = 'echo'\r\ntype = 'tcp'\r\nlocalPort = 80\r\nremotePort = 19999\r\n" +
 		"[[visitors]]\r\nname = 'visitor'\r\ntype = 'stcp'\r\nserverName = 'other'\r\nbindPort = 19998\r\n"
 	orig := []byte(prefix + local)
@@ -24,6 +24,7 @@ func TestQuickPatchKeepsLocalTablesAndSources(t *testing.T) {
 	target.ServerAddr = "example.invalid"
 	target.ServerPort = 7101
 	target.Auth.Token = "new\"with\\escapes\t测试"
+	target.Transport.TLS.UseSystemCa = true
 	target.Transport.TLS.ServerName = "example.invalid"
 	target.Transport.TLS.TrustedCaFile = "C:\\local\\certificate.pem"
 	off := false
@@ -32,7 +33,7 @@ func TestQuickPatchKeepsLocalTablesAndSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(keys) != 6 || !bytes.HasSuffix(out, []byte(local)) || !bytes.Contains(out, []byte("7101 # bind\r\n")) ||
+	if len(keys) != 7 || !bytes.HasSuffix(out, []byte(local)) || !bytes.Contains(out, []byte("7101 # bind\r\n")) ||
 		!bytes.Contains(out, []byte("# note\r\n")) || strings.Contains(strings.ReplaceAll(string(out), "\r\n", ""), "\n") {
 		t.Fatalf("local data or formatting changed, fields %v", keys)
 	}

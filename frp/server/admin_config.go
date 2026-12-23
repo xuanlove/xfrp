@@ -271,13 +271,14 @@ func decodeServerConfig(values map[string]any) (v1.ServerConfig, []string, error
 // them, but a restart would reload the wiped file and silently disable the
 // admin API / heartbeat reporting.
 var protectedEmptyKeys = map[string]bool{
-	"auth.token":           true,
-	"webServer.addr":       true,
-	"webServer.user":       true,
-	"webServer.password":   true,
-	"webServer.token":      true,
-	"adminAPI.nodeToken":   true,
-	"xfrpReport.nodeToken": true,
+	"auth.token":             true,
+	"webServer.addr":         true,
+	"webServer.user":         true,
+	"webServer.password":     true,
+	"metricsServer.password": true,
+	"webServer.token":        true,
+	"adminAPI.nodeToken":     true,
+	"xfrpReport.nodeToken":   true,
 }
 
 // maskedValue is the placeholder substituted for sensitive config fields by
@@ -290,10 +291,12 @@ const maskedValue = "******"
 // masked placeholder value ("******") during config merge/apply. These mirror
 // the fields masked by the GET /api/v2/admin/config endpoint.
 var protectedMaskKeys = map[string]bool{
-	"auth.token":           true,
-	"adminAPI.nodeToken":   true,
-	"xfrpReport.nodeToken": true,
-	"webServer.password":   true,
+	"auth.token":             true,
+	"adminAPI.nodeToken":     true,
+	"xfrpReport.nodeToken":   true,
+	"webServer.password":     true,
+	"metricsServer.password": true,
+	"webServer.token":        true,
 }
 
 // deepMergeMap recursively merges src into dst. For keys present in both:
@@ -383,6 +386,7 @@ func (svr *Service) prepareConfig(cfg v1.ServerConfig, validationWarnings []stri
 	keepStartupSetting(&warnings, "tcpmuxPassthrough", &cfg.TCPMuxPassthrough, startup.TCPMuxPassthrough)
 	keepStartupSetting(&warnings, "sshTunnelGateway", &cfg.SSHTunnelGateway, startup.SSHTunnelGateway)
 	keepStartupSetting(&warnings, "webServer", &cfg.WebServer, startup.WebServer)
+	keepStartupSetting(&warnings, "metricsServer", &cfg.MetricsServer, startup.MetricsServer)
 	keepStartupSetting(&warnings, "auth", &cfg.Auth, startup.Auth)
 	keepStartupSetting(&warnings, "adminAPI", &cfg.AdminAPI, startup.AdminAPI)
 	keepStartupSetting(&warnings, "xfrpReport", &cfg.XFrpReport, startup.XFrpReport)

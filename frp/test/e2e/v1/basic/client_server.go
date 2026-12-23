@@ -181,6 +181,11 @@ var _ = ginkgo.Describe("[Feature: Client-Server]", func() {
 			client:      "transport.tls.enable = false",
 			expectError: true,
 		})
+		defineClientServerTest("useSystemCa rejects the default self-signed server certificate", f, &generalTestConfigures{
+			clientPrefix: consts.TrustedClientConfig,
+			client:       "transport.tls.useSystemCa = true",
+			expectError:  true,
+		})
 	})
 
 	ginkgo.Describe("TLS with custom certificate", func() {

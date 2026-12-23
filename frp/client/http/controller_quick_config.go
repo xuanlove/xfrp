@@ -159,6 +159,7 @@ func quickProfile(current *v1.ClientCommonConfig, fields map[string]any) (*v1.Cl
 			TCPMux   *bool
 			TLS      struct {
 				Enable                    *bool
+				UseSystemCa               *bool
 				TrustedCaFile, ServerName *string
 			}
 		}
@@ -199,6 +200,9 @@ func quickProfile(current *v1.ClientCommonConfig, fields map[string]any) (*v1.Cl
 	tls := profile.Transport.TLS
 	if tls.Enable != nil {
 		next.Transport.TLS.Enable = tls.Enable
+	}
+	if tls.UseSystemCa != nil {
+		next.Transport.TLS.UseSystemCa = *tls.UseSystemCa
 	}
 	if tls.TrustedCaFile != nil {
 		next.Transport.TLS.TrustedCaFile = *tls.TrustedCaFile

@@ -367,7 +367,7 @@ class PublicNodeConfig extends BaseController
      *
      * 配置读取接口（frps GET /api/v2/admin/config 与 web read）
      * 会将 auth.token / adminAPI.nodeToken / xfrpReport.nodeToken /
-     * webServer.password 脱敏为 '******'。前端配置页编辑保存时会把该
+     * webServer.password / webServer.token / metricsServer.password 脱敏为 '******'。前端配置页编辑保存时会把该
      * 占位符原样回传，若直接下发给 frps 会覆盖其真实密钥（B1）。
      * 此方法用参照配置（旧配置/当前节点配置）中的真实值还原；
      * 参照配置同样无有效值时，删除该字段交由 frps 端保护逻辑保留现有配置。
@@ -380,7 +380,7 @@ class PublicNodeConfig extends BaseController
     {
         $masked = '******';
         // 与 frps maskConfig 脱敏字段保持一致
-        $paths = ['auth.token', 'adminAPI.nodeToken', 'xfrpReport.nodeToken', 'webServer.password'];
+        $paths = ['auth.token', 'adminAPI.nodeToken', 'xfrpReport.nodeToken', 'webServer.password', 'webServer.token', 'metricsServer.password'];
 
         foreach ($paths as $path) {
             $segments = explode('.', $path);
