@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -109,10 +110,24 @@ transport.tls.force = true
 transport.tls.certFile = {json.dumps(cert.as_posix())}
 transport.tls.keyFile = {json.dumps(key.as_posix())}
 """, encoding="utf8")
-            stack.enter_context(process(work / f"{name}.log", [frps, "-c", str(path)], work))
+            node = stack.enter_context(process(work / f"{name}.log", [frps, "-c", str(path)], work))
 
+            def ready():
+                if node.poll() is not None:
+                    raise AssertionError(f"node {name} exited: " + (work / f"{name}.log").read_text()[-500:])
+                with socket.create_connection(("127.0.0.1", port), timeout=1):
+                    return True
+            eventually(ready, f"start node {name}")
+
+        @contextlib.contextmanager
         def start(n):
-            return process(work / f"client-{n}.log", [frpc, "-c", str(cfg)], work)
+            log = work / f"client-{n}.log"
+            with process(log, [frpc, "-c", str(cfg)], work) as client:
+                try:
+                    yield client
+                except Exception:
+                    print(log.read_text(errors="replace")[-900:])
+                    raise
 
         with start(1):
             verify(a)

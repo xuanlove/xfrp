@@ -128,7 +128,10 @@ def exercise(site, driver, legacy):
             cli("xfrp:queue-work", "--max-jobs=1")
             task = request(base + f"/admin/jobs/{job}", headers=admin)
             assert task["status"] == "completed" and task["result"]["checked"] == 1
-            assert task["result"]["items"][0]["id"] == node["id"] and task["result"]["problems"] == 1
+            item = task["result"]["items"][0]
+            # MySQL can return the last inserted primary key as a decimal string.
+            assert item["id"] == int(node["id"]), (item["id"], node["id"])
+            assert task["result"]["problems"] == 1 and item["recheck"], task["result"]
         cli("xfrp:backup")
         backup, = (site / "runtime/backups").glob("*.sqlite" if driver == "sqlite" else "*.sql.gz")
         if driver == "sqlite":
