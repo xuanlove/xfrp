@@ -19,7 +19,7 @@
 #
 # 主要参数（均可交互补全）：
 #   --download-base <url>   发布包下载基础 URL（如 https://domain/release）
-#   --version <ver>         版本号，默认 0.70.1
+#   --version <ver>         版本号，默认 0.71.0
 #   --package-sha256 <hex>  从可信渠道获取的发布包 SHA-256（可选，优先于 HTTPS 清单）
 #   --dashboard-bind <addr>  默认监听 127.0.0.1；配置 Dashboard TLS 时可监听外网
 #   --dashboard-tls-cert <path> / --dashboard-tls-key <path>
@@ -56,7 +56,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # 常量与默认值
 # ---------------------------------------------------------------------------
-FRP_VERSION="${XFRP_VERSION:-0.70.1}"
+FRP_VERSION="${XFRP_VERSION:-0.71.0}"
 DEFAULT_INSTALL_DIR="/usr/local/xfrp"
 DEFAULT_BIND_PORT=7000
 DEFAULT_DASHBOARD_PORT=7500
@@ -87,7 +87,7 @@ XFrp (xfrps) Linux 一键安装脚本
 
 主要参数（均可交互补全）：
   --download-base <url>   发布包下载基础 URL（如 https://domain/release）
-  --version <ver>         版本号，默认 0.70.1
+  --version <ver>         版本号，默认 0.71.0
   --package-sha256 <hex>  从可信渠道获取的发布包 SHA-256（可选，优先于 HTTPS 清单）
   --dashboard-bind <addr>  默认监听 127.0.0.1；配置 Dashboard TLS 时可监听外网
   --dashboard-tls-cert <path> / --dashboard-tls-key <path>

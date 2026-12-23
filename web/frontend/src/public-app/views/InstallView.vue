@@ -5,7 +5,7 @@ import { Document, Download, Monitor, Cpu, CopyDocument, InfoFilled } from '@ele
 import { useSiteSettings } from '../siteSettings'
 
 // xfrps 发布版本号（与 frp 源码 pkg/util/version/version.go 保持一致）
-const FRP_VERSION = '0.70.1'
+const FRP_VERSION = '0.71.0'
 
 // 支持的架构（对应发布包文件名后缀）
 const ARCH_LIST: { suffix: string; label: string; desc: string }[] = [
