@@ -30,6 +30,8 @@ use think\console\Output;
  */
 class XfrpTokenRefresh extends Command
 {
+    use TracksSchedule;
+
     protected function configure()
     {
         $this->setName('xfrp:token-refresh')
@@ -38,7 +40,7 @@ class XfrpTokenRefresh extends Command
             ->addOption('all', null, Option::VALUE_NONE, '忽略到期判断，强制刷新全部启用自动刷新的节点');
     }
 
-    protected function execute(Input $input, Output $output)
+    protected function runScheduled(Input $input, Output $output)
     {
         $output->info('Dashboard Token 自动刷新任务启动');
 

@@ -59,7 +59,7 @@ jobs:
       - run: php vendor/bin/phpunit --do-not-cache-result
         working-directory: web
       - run: npm --prefix web/frontend ci
-      - run: node --experimental-strip-types --test web/frontend/tests/nodeConfig.test.mjs
+      - run: node --experimental-strip-types --test web/frontend/tests/*.test.mjs
       - run: npm --prefix web/frontend run build:all
       - run: npm --prefix frp/web ci
       - run: npm --prefix frp/web run build --workspaces --if-present

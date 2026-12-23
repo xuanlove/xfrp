@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 审计日志
 import { onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { listAuditLogs, type AuditLogListQuery } from '@/api/auditLog'
 import { formatDateTime } from '@/utils/format'
@@ -10,13 +11,15 @@ const list = ref<AuditLog[]>([])
 const total = ref(0)
 const loading = ref(false)
 
+const route = useRoute()
 const query = reactive<AuditLogListQuery>({
   page: 1,
   pageSize: 20,
   category: '',
   action: '',
   user_id: undefined,
-  target_type: '',
+  target_type: String(route.query.target_type || ''),
+  target_id: String(route.query.target_id || ''),
   date_from: '',
   date_to: '',
 })
@@ -48,6 +51,7 @@ async function loadList() {
     if (query.action) params.action = query.action
     if (query.user_id) params.user_id = query.user_id
     if (query.target_type) params.target_type = query.target_type
+    if (query.target_id) params.target_id = query.target_id
     if (dateRange.value && dateRange.value.length === 2) {
       params.date_from = dateRange.value[0]
       params.date_to = dateRange.value[1]
@@ -72,6 +76,7 @@ function handleReset() {
   query.action = ''
   query.user_id = undefined
   query.target_type = ''
+  query.target_id = ''
   dateRange.value = null
   query.page = 1
   loadList()
@@ -125,6 +130,9 @@ onMounted(loadList)
             clearable
             style="width: 140px"
           />
+        </el-form-item>
+        <el-form-item label="目标 ID">
+          <el-input v-model="query.target_id" clearable style="width: 112px" />
         </el-form-item>
         <el-form-item label="日期范围">
           <el-date-picker

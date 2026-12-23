@@ -28,13 +28,15 @@ use think\console\Output;
  */
 class XfrpAiAudit extends Command
 {
+    use TracksSchedule;
+
     protected function configure()
     {
         $this->setName('xfrp:ai-audit')
             ->setDescription('扫描待审核公共节点并执行 AI 自动审核（按策略自动通过/拒绝并通知提交者）');
     }
 
-    protected function execute(Input $input, Output $output)
+    protected function runScheduled(Input $input, Output $output)
     {
         $setting  = new SettingService();
         $strategy = $setting->getAiStrategy();

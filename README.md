@@ -2,7 +2,7 @@
 
 XFrp 基于 [frp](https://github.com/fatedier/frp) **二次开发**，保留原版全部内网穿透能力，并围绕「运维集中化」和「社区化场景」扩展了完整的管理能力：远程配置下发与回滚、心跳监控、节点一键安装、公共节点目录与社区审核、多角色 RBAC、2FA、异步任务队列、AI 审核、邮件 / Webhook 通知。
 
-- **当前版本**：v0.70.1
+- **已发布基线**：v0.70.1。本工作区包含尚未发布的第一阶段 Web 变更，升级前请阅读下方迁移说明。
 - **frp 上游基线**：0.70.1
 - **默认端口**：7000（frp bind）/ 7500（Dashboard）/ 8080（vhost HTTP）/ Web 后端按部署
 
@@ -57,8 +57,8 @@ XFrp 基于 [frp](https://github.com/fatedier/frp) **二次开发**，保留原�
 
 ### 前台公开页
 - 公共节点目录（按区域 / 类型筛选）
-- 节点详情（脱敏展示 Dashboard 入口）
-- 社区提交（验证码 / 邀请码 / 登录三种模式）
+- 节点编辑可预览访客能看到的连接地址、连接 Token、Dashboard 入口和免密访问范围
+- 社区提交需要先登录，验证码、邀请码等选项用于注册流程
 
 ---
 
@@ -173,7 +173,7 @@ nohup php think xfrp:queue-work > runtime/queue.log 2>&1 &
 | `--sleep=N` | `3` | 队列空闲时休眠秒数 |
 | `--memory=N` | `128` | 内存占用超 N MB 后自动退出 |
 
-任务失败自动重试：单任务最多 `attempts=3`，按 `60s × attempts` 指数退避；Worker 崩溃超过 30 分钟的任务可被其他 Worker 重新认领。
+普通任务失败自动重试，单任务最多 `attempts=3`，按 `60s × attempts` 线性退避；Worker 崩溃超过 30 分钟的任务可被其他 Worker 重新认领。
 
 ### 4. 配置 crontab（必填）
 
@@ -198,17 +198,17 @@ nohup php think xfrp:queue-work > runtime/queue.log 2>&1 &
 # 0 6 * * *  cd /path/to/web && php think xfrp:doctor >> runtime/doctor.log 2>&1
 ```
 
-四个监控命令均支持 `--now`（同步执行）/ `--all`（忽略到期判断强制检测）。
+`node-monitor`、`public-node-monitor`、`token-refresh` 支持 `--now` 同步执行，配合 `--all` 忽略到期判断。`ai-audit` 直接同步执行，不接受这两个选项。
 完整示例见 `web/deploy/crontab.example`。
 
 ### 4.1 运维命令速查
 
 | 命令 | 用途 |
 |------|------|
-| `php think xfrp:doctor` | 环境自检：PHP 扩展 / 密钥 / DB / Redis / 多实例文件状态警告 / Worker 存活推断 |
+| `php think xfrp:doctor` | 环境自检：PHP 扩展 / 密钥 / DB / Redis / 多实例文件状态警告 / 运行目录实际读写 / Worker 心跳 / 调度记录 |
 | `php think xfrp:cleanup` | 数据保留清理：统计明细先聚合到日表再删除（保留可用率历史）、清理已结束任务与审计日志；支持 `--dry-run` |
 | `php think xfrp:backup` | 数据库备份：SQLite 用 `VACUUM INTO`（在线一致性）、MySQL 用 `mysqldump --single-transaction`；支持 `--keep=N` |
-| `php think xfrp:key-rotate` | ENCRYPT_KEY 轮换：全量重加密敏感字段 + 三阶段原子更新 .env（先预写 legacy → 重加密 → 切换主密钥，任一阶段崩溃数据仍可解密且可重跑恢复）；旧密钥降级为 `ENCRYPT_KEY_LEGACY` 兜底；支持 `--dry-run`；非交互环境（CI/计划任务）需显式 `--yes` |
+| `php think xfrp:key-rotate` | 轮换 `ENCRYPT_KEY`，先预写兼容密钥，再重加密所有加密字段（含公共节点连接 Token），最后切换主密钥。中断后可重跑，旧密钥保留在 `ENCRYPT_KEY_LEGACY`。支持 `--dry-run`，非交互环境需显式 `--yes`。两类节点的 `dashboard_token` 均按明文存储，由 Dashboard 令牌刷新功能独立管理。轮换存储密钥不会撤销已发出的访问凭据。 |
 
 **数据保留设置**（系统设置，`xfrp:cleanup` 读取，`0`=永久保留）：`cleanup_stats_retention_days`（默认 7）/ `cleanup_jobs_retention_days`（默认 7）/ `cleanup_audit_retention_days`（默认 90）。超过保留期的节点统计明细会按「节点+日」聚合到 `xfrp_node_stats_daily`（记录检测次数/健康次数/延迟累加），可用率查询自动合并日聚合数据，30 天可用率不会因明细清理而失真。
 
@@ -302,6 +302,16 @@ ThinkPHP 8 多应用（admin + api + common）
 - **后台 → 节点服务器**：通过 `curl ... | bash -s -- ...`，install.sh 自动下载对应架构 frps 并注册心跳
 - **后台内部**：Cron 触发的健康巡检 / 社区审核走异步 `JobService` 队列
 
+### 运行状态与任务中心
+
+- 首次登录后查看「运行状态」。Web 与 CLI 的运行目录分别做临时文件创建、写入、读回和删除。CLI 一栏来自最近一次 `php think xfrp:doctor`，使用 `--skip-db` 时不更新记录。
+- 默认队列的常驻 Worker 约每 15 秒记录一次心跳，`--once` 不计入常驻心跳。心跳超时可能由长任务引起，结合到期积压时间、处理中数量和超期租约判断。没有心跳记录时显示未知，空队列不能证明进程存活。
+- 六条定时命令记录最近启动、结束、成功时间及退出码。预期间隔默认与上方 crontab 示例一致，连续超过两倍间隔未启动时提示过期。可通过环境变量按秒覆盖，例如 `XFRP_CRON_NODE_MONITOR=600`。命令名去掉 `xfrp:` 后转大写并将连字符换成下划线。手动执行同名命令同样产生记录，`--now` 和清理预览除外。命令成功入队与实际任务成功分开显示。
+- 在自营节点详情查看「接入检查」。心跳过期阈值默认 180 秒，可在环境变量中设置 `XFRP_HEARTBEAT_STALE`，单位秒，最小 30 秒。最近一次检测记录独立于心跳，点击「立即检测」复核管理链路。平台版本、节点保存版本和运行版本可能不同，未上报时不推断已生效。业务隧道需要通过客户端实际收发验证。
+- 在「任务中心」按任务编号、状态、节点 ID、类型或日期查找任务。批量任务在产生逐节点结果后可按节点筛选。只允许对已完成巡检中有明确故障的节点发起复查。每个原任务与节点组合只创建一次复查任务，重复请求返回已有编号。复查只尝试一次，失败后可查看新任务，或从节点详情直接检测。通知投递不确定时不自动重发。
+- 新节点在进入公开目录时默认只展示基本信息。自营节点由有节点写权限的角色设置，社区节点由管理员设置，且只有通过审核并可见时才公开。关闭连接地址会撤销连接 Token 公开权限，关闭 Dashboard 入口会撤销免密访问权限。公开面板链接会去掉查询参数与片段，含用户信息的 URL 不展示。预览只说明令牌是否对访客可见，不显示明文。撤销前已发出的凭据应另行轮换。
+- 匿名获取 frpc 配置需要节点标签为 official 或 public、已公开且允许展示连接地址。私有节点和隐藏地址的节点仍须通过节点认证。配置下载默认保留 `[PROTECTED]`，获取真实令牌仍需有效的节点令牌与显式请求。
+
 ### 节点管理流程
 
 1. **新建节点** → 后台加密存储 `api_password` / `node_token` / `admin_secret`，返回 `install_command`
@@ -364,7 +374,9 @@ ThinkPHP 8 多应用（admin + api + common）
 | DELETE | `/admin/nodes/:id` | 软删除（**覆写敏感字段后删除**） | superadmin/admin/operator |
 | POST | `/admin/nodes/:id/check` | 健康检测 | superadmin/admin/operator |
 | POST | `/admin/nodes/check-all` | 入队全部节点巡检，返回 `job_id` | superadmin/admin/operator |
-| GET | `/admin/jobs/:id` | 查询巡检任务进度 | 已登录 |
+| GET | `/admin/operations` | 环境、队列和定时命令状态 | superadmin/admin/operator |
+| GET | `/admin/jobs`、`/admin/jobs/:id` | 查询任务与脱敏结果。列表支持 status、type、keyword、node_id、from、to、page、pageSize | superadmin/admin 可查全部，operator 仅自营巡检与复查 |
+| POST | `/admin/jobs/:id/recheck` | 正文传入 `node_id`，返回单节点复查任务编号 | superadmin/admin，operator 仅自营巡检 |
 | GET | `/admin/nodes/:id/{server-info,clients,proxies,stats,uptime,uptime-summary}` | frps 透传 / 统计 / 可用率 | 已登录 |
 
 **节点配置**
@@ -392,7 +404,8 @@ ThinkPHP 8 多应用（admin + api + common）
 |------|------|------|------|
 | GET | `/api/auth/captcha` `/auth/settings` | 验证码 / 公开设置 | 公开 |
 | POST | `/api/auth/register` | 用户注册（按注册模式） | 公开 |
-| GET / POST | `/api/public/nodes` `/nodes/:id` `/submit` | 前台公共节点 / 提交 | 公开 |
+| GET | `/api/public/nodes`、`/api/public/nodes/:id`、`/api/public/nodes/featured` | 公开目录、详情、自营精选，按节点设置返回字段 | 公开 |
+| POST | `/api/public/nodes/submit` | 社区提交 | 已登录 |
 | POST | `/api/nodes/register` `/heartbeat` | frps 启动注册 / 心跳 | Node Token（含 `X-Node-Id`） |
 | GET | `/api/nodes/:id/frpc-config` | frpc 拉取 common 段（污染 token 时返回 500） | 控制器内鉴权 |
 
@@ -610,6 +623,7 @@ v0.70.1 引入**双 Token 分离**，避免签名密钥与心跳密钥共用导�
 | `xfrp_invite_codes` | 邀请码（unused / used / expired） |
 | `xfrp_settings` | 系统设置（key-value，含描述） |
 | `xfrp_audit_logs` | 审计日志（category/action/target/detail/IP/UA/status；超过保留期由 `xfrp:cleanup` 清理） |
+| `xfrp_ops_signals` | Worker、调度、目录自检、节点检测与版本上报的最新记录 |
 | `xfrp_jobs` | 异步任务（健康巡检 / AI 审核 / Token 刷新 / 通知派发；已结束任务由 `xfrp:cleanup` 清理） |
 
 > 建表脚本：`web/database/install.sql`（MySQL）/ `web/database/install.sqlite.sql`（SQLite）。升级执行 `php think xfrp:install --upgrade` 自动补表/补列（幂等）。
@@ -686,20 +700,28 @@ nohup php think xfrp:queue-work > runtime/queue.log 2>&1 &    # 必须长期运�
 
 - `monitor_enabled=0` 时，`xfrp:node-monitor` / `xfrp:public-node-monitor` 立即退出（无副作用），但 Dashboard 节点状态不会自动更新，建议保持开启
 - `token_refresh_hours=0` 的节点会被 `xfrp:token-refresh` 跳过，不消耗资源
-- `--now` 跳过入队同步执行，`--all` 忽略到期强制检测全部，四个命令均支持
+- `--now` 和 `--now --all` 适用于两个巡检命令和 Token 刷新。AI 审核使用 `php think xfrp:ai-audit`。
 - 无 Queue Worker 时可手动 `php think xfrp:queue-work --once`（处理 1 条后退出）或 `--max-jobs=10` 配合 cron
 
 ### 12. 升级 XFrp 时怎么保留数据？
+
+**第一阶段升级注意事项**
+
+1. 先用新版本执行 `php think xfrp:install --upgrade --preview-public`。该命令只读现有数据库，列出会保留原公开范围的节点，以及将停止匿名拉取配置的隐藏 official 节点。所有者和提交者账号仅供联系，历史匿名访问无法追溯到具体用户。请核对现有客户端，必要时改用节点认证或显式允许公开连接地址。
+2. 在维护窗口备份数据库、原配置与旧代码，暂停旧 Worker 和计划任务。执行 `php think xfrp:install --upgrade`。首次迁移保留已公开的自营节点、已通过审核且可见的社区节点的字段权限。新建、已删除或此前未公开的节点默认关闭敏感字段公开。
+3. 同时更新 Web 和 Worker，恢复计划任务。逐台复核公开范围，用访客窗口核实列表、详情与配置获取结果。再次升级会保留调整后的权限。
 
 ```bash
 # 1. 备份数据库
 mysqldump -u root -p xfrp > xfrp_backup_$(date +%Y%m%d).sql
 
 # 2. 拉取新代码 + 装依赖 + 构建前端
-git pull && composer install && cd web/frontend && npm ci && npm run build:all
+git pull
+cd web
+composer install
+(cd frontend && npm ci && npm run build:all)
 
-# 3. 数据库增量迁移（自动补字段/表，不丢数据）
-cd ../..
+# 3. 在 web 目录执行数据库增量迁移
 php think xfrp:install --upgrade
 
 # 4. 重启 Queue Worker（让新代码生效）
@@ -710,7 +732,7 @@ systemctl restart xfrp-queue-work    # 或你使用的 supervisor / nohup 方式
 
 ### 13. 异步任务一直 "processing" 不完成？
 
-`xfrp_jobs.status='processing'` 但 30 分钟没动静，说明 Worker 崩溃：
+如任务处理超过 30 分钟且租约未刷新，先在「运行状态」核对进程与任务，再检查后台日志。
 
 ```sql
 -- 查堆积的 processing 任务

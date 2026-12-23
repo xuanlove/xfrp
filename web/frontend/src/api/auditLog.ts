@@ -10,6 +10,7 @@ export interface AuditLogListQuery {
   action?: string
   user_id?: number
   target_type?: string
+  target_id?: string
   date_from?: string
   date_to?: string
 }

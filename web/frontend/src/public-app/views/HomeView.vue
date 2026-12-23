@@ -184,7 +184,7 @@ onMounted(() => {
               <span>{{ node.region || node.country || '未知区域' }}</span>
             </div>
             <!-- 连接配置 -->
-            <div class="featured-card__row">
+            <div v-if="node.connect.server_addr" class="featured-card__row">
               <el-icon color="#409eff"><Link /></el-icon>
               <span class="featured-card__addr">
                 {{ node.connect.server_addr }}:{{ node.connect.server_port }}
@@ -367,7 +367,7 @@ onMounted(() => {
                 <el-icon><Location /></el-icon>
                 <span>{{ node.region || node.country || '未知区域' }}</span>
               </div>
-              <div class="node-card__row">
+              <div v-if="node.server_addr" class="node-card__row">
                 <el-icon color="#409eff"><Link /></el-icon>
                 <span class="node-card__addr">{{ node.server_addr }}:{{ node.server_port }}</span>
               </div>

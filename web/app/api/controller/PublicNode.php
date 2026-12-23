@@ -13,6 +13,7 @@ use app\common\model\User as UserModel;
 use app\common\service\AuditLogger;
 use app\common\service\AuthCookie;
 use app\common\service\ConfigDeployment;
+use app\common\service\PublicFields;
 use app\common\service\Encryptor;
 use app\common\service\JwtService;
 use app\common\service\PublicNodeService;
@@ -33,7 +34,7 @@ class PublicNode extends BaseController
     protected const SUBMIT_PENDING_LIMIT = 3;
 
     /**
-     * 公共节点列表（完整公布连接信息）
+     * 公共节点列表（按公开范围返回字段）
      * GET /api/public/nodes
      */
     public function list()
@@ -82,7 +83,7 @@ class PublicNode extends BaseController
 
         $paginator = $query->paginate($pageSize);
 
-        // 完整公布：构建含连接信息的公开数据
+        // 按公开范围返回字段
         $items = [];
         foreach ($paginator->items() as $item) {
             $items[] = $this->publicNodeData($item);
@@ -112,7 +113,8 @@ class PublicNode extends BaseController
 
         $items = [];
         foreach ($nodes as $node) {
-            $config = ConfigDeployment::publishedConfig($node)['config'];
+            $fields = PublicFields::normalize($node->public_fields ?? 0);
+            $config = ($fields & PublicFields::ADDRESS) ? ConfigDeployment::publishedConfig($node)['config'] : [];
             if (!is_array($config)) {
                 $config = [];
             }
@@ -135,14 +137,14 @@ class PublicNode extends BaseController
                 'description'     => (string) ($node->description ?? ''),
                 'is_free'         => (int) ($node->is_free ?? 0),
                 'bandwidth_limit' => (string) ($node->bandwidth_limit ?? ''),
-                'dashboard_url'   => (string) ($node->dashboard_url ?? ''),
-                'dashboard_token' => (string) ($node->dashboard_token ?? ''),
+                'dashboard_url'   => ($fields & PublicFields::DASHBOARD) ? PublicFields::dashboard((string) $node->dashboard_url) : '',
+                'dashboard_token' => ($fields & PublicFields::LOGIN) && PublicFields::dashboard((string) $node->dashboard_url) !== '' ? (string) $node->dashboard_token : '',
                 'frps_version'    => (string) ($node->frps_version ?? ''),
                 // 连接配置信息（仅公开 frpc 连接认证 auth.token，不公开节点管理令牌 node_token）
                 'connect'         => [
-                    'server_addr' => (string) $node->server_addr,
-                    'server_port' => (int) $node->server_port,
-                    'token'       => (string) ($auth['token'] ?? ''),
+                    'server_addr' => ($fields & PublicFields::ADDRESS) ? (string) $node->server_addr : '',
+                    'server_port' => ($fields & PublicFields::ADDRESS) ? (int) $node->server_port : 0,
+                    'token'       => ($fields & PublicFields::TOKEN) ? (string) ($auth['token'] ?? '') : '',
                     'auth_method' => (string) ($auth['method'] ?? 'token'),
                     'tls'         => (bool) ($tls['force'] ?? false),
                     'tcp_mux'     => (bool) ($transport['tcpMux'] ?? true),
@@ -163,7 +165,7 @@ class PublicNode extends BaseController
     }
 
     /**
-     * 公共节点详情（完整公布连接信息）
+     * 公共节点详情（按公开范围返回字段）
      * GET /api/public/nodes/:id
      */
     public function detail(int $id)
@@ -180,13 +182,14 @@ class PublicNode extends BaseController
     }
 
     /**
-     * 构建公共节点完整公开数据（含连接地址/端口/token 明文）
+     * 构建公共节点按公开范围返回字段
      */
     protected function publicNodeData(PublicNodeModel $node): array
     {
         // 解密 frps 连接 token（AES-256-GCM 存储）
         $token = '';
-        if (!empty($node->token)) {
+        $fields = PublicFields::normalize($node->public_fields ?? 0);
+        if (($fields & PublicFields::TOKEN) && !empty($node->token)) {
             try {
                 $token = Encryptor::instance()->decrypt((string) $node->token);
             } catch (\Throwable $e) {
@@ -201,8 +204,8 @@ class PublicNode extends BaseController
             'tag_text'        => (string) ($node->tag_text ?? ''),
             'region'          => (string) ($node->region ?? ''),
             'country'         => (string) ($node->country ?? ''),
-            'server_addr'     => (string) $node->server_addr,
-            'server_port'     => (int) $node->server_port,
+            'server_addr'     => ($fields & PublicFields::ADDRESS) ? (string) $node->server_addr : '',
+            'server_port'     => ($fields & PublicFields::ADDRESS) ? (int) $node->server_port : 0,
             'token'           => $token,
             'has_token'       => $token !== '',
             'frp_type'        => (string) ($node->frp_type ?? 'frp'),
@@ -213,14 +216,14 @@ class PublicNode extends BaseController
             'traffic_in'      => (int) ($node->traffic_in ?? 0),
             'traffic_out'     => (int) ($node->traffic_out ?? 0),
             // vhost 端口（来源于 frps Dashboard API 检测，0=未启用）
-            'vhost_http_port'  => (int) ($node->vhost_http_port ?? 0),
-            'vhost_https_port' => (int) ($node->vhost_https_port ?? 0),
+            'vhost_http_port'  => ($fields & PublicFields::ADDRESS) ? (int) ($node->vhost_http_port ?? 0) : 0,
+            'vhost_https_port' => ($fields & PublicFields::ADDRESS) ? (int) ($node->vhost_https_port ?? 0) : 0,
             'is_free'         => (int) ($node->is_free ?? 0),
             'bandwidth_limit' => (string) ($node->bandwidth_limit ?? ''),
             'description'     => (string) ($node->description ?? ''),
-            'dashboard_url'   => (string) ($node->dashboard_url ?? ''),
+            'dashboard_url'   => ($fields & PublicFields::DASHBOARD) ? PublicFields::dashboard((string) $node->dashboard_url) : '',
             // Dashboard 免密访问 token（仅 xfrp 节点配置，明文发布供 ?token= 参数使用）
-            'dashboard_token' => (string) ($node->dashboard_token ?? ''),
+            'dashboard_token' => ($fields & PublicFields::LOGIN) && PublicFields::dashboard((string) $node->dashboard_url) !== '' ? (string) $node->dashboard_token : '',
         ];
     }
 

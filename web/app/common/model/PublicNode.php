@@ -23,6 +23,7 @@ class PublicNode extends Model
 
     // 字段类型转换
     protected $type = [
+        'public_fields' => 'integer',
         'server_port'   => 'integer',
         'is_free'       => 'integer',
         'audited_by'    => 'integer',

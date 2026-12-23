@@ -14,6 +14,7 @@ use app\common\service\ConfigDeployment;
 use app\common\service\Encryptor;
 use app\common\service\FrpsApiClient;
 use app\common\service\JobService;
+use app\common\service\PublicFields;
 use app\common\service\NodeHealthChecker;
 use app\common\service\NodeMonitorService;
 use app\common\service\SettingService;
@@ -94,8 +95,11 @@ class Node extends BaseController
             'name', 'tag', 'region', 'country',
             'server_addr', 'server_port', 'api_base_url', 'api_user',
             'description', 'remark', 'is_free', 'bandwidth_limit', 'dashboard_url',
-            'dashboard_token', 'token_refresh_hours', 'is_public',
+            'dashboard_token', 'token_refresh_hours', 'is_public', 'public_fields',
         ], 'post');
+        if (array_key_exists('public_fields', $data)) {
+            $data['public_fields'] = PublicFields::normalize($data['public_fields']);
+        }
 
         if (empty($data['name']) || empty($data['server_addr']) || empty($data['api_base_url'])) {
             return error('节点名称、服务器地址、API 地址不能为空', 400);
@@ -220,6 +224,11 @@ class Node extends BaseController
         // 仅授予节点写权限角色，避免 viewer 越权获取可伪造心跳/调用 Admin API 的凭据。
         if ($this->canWriteNodes()) {
             $detail['install_command'] = $this->installCommand($node);
+            $detail['has_auth_token'] = !empty(ConfigDeployment::publishedConfig($node)['config']['auth']['token']);
+            $detail['heartbeat_stale'] = $node->last_heartbeat_at
+                && time() - strtotime((string) $node->last_heartbeat_at) > max(30, (int) env('XFRP_HEARTBEAT_STALE', 180));
+            $detail['last_probe'] = \app\common\service\Operations::signal('check:' . $node->id) ?: null;
+            $detail['reported_versions'] = \app\common\service\Operations::signal('versions:' . $node->id) ?: null;
         }
 
         return success($detail);
@@ -245,8 +254,11 @@ class Node extends BaseController
             'name', 'tag', 'region', 'country',
             'server_addr', 'server_port', 'api_base_url', 'api_user',
             'description', 'remark', 'is_free', 'bandwidth_limit', 'dashboard_url',
-            'dashboard_token', 'token_refresh_hours', 'is_public',
+            'dashboard_token', 'token_refresh_hours', 'is_public', 'public_fields',
         ], 'post');
+        if (array_key_exists('public_fields', $data)) {
+            $data['public_fields'] = PublicFields::normalize($data['public_fields']);
+        }
 
         // 字段长度限制与格式校验（与创建一致，防超大输入/存储滥用）
         if ($error = $this->validateNodeFields($data)) {
@@ -377,6 +389,7 @@ class Node extends BaseController
 
         try {
             $result = (new NodeHealthChecker())->checkNode($node);
+            \app\common\service\Operations::check((int) $node->id, $result);
 
             // 更新节点状态与检测时间
             $node->save([

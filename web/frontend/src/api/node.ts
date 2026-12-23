@@ -48,6 +48,7 @@ export interface NodePayload {
   dashboard_token?: string
   token_refresh_hours?: number
   is_public?: boolean
+  public_fields?: number
 }
 
 // 获取节点列表

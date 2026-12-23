@@ -19,6 +19,7 @@ use think\facade\Db;
  *   php think xfrp:install --driver=sqlite  # 强制使用 SQLite
  *   php think xfrp:install --force          # 跳过已存在表检查，强制重建
  *   php think xfrp:install --upgrade        # 安全升级：仅补充缺失字段/表，不重建、不丢数据
+ *   php think xfrp:install --upgrade --preview-public  # 只读核对公开范围
  *
  * 说明：
  *   - MySQL 模式：读取 database/install.sql，需要数据库已创建且 .env 配置正确
@@ -32,6 +33,7 @@ class XfrpInstall extends Command
             ->setDescription('初始化 XFrp 数据库（支持 MySQL / SQLite）')
             ->addOption('driver', 'd', Option::VALUE_OPTIONAL, '数据库驱动（mysql/sqlite），默认读取 .env', '')
             ->addOption('force', 'f', Option::VALUE_NONE, '强制重建（DROP 已存在的表）')
+            ->addOption('preview-public', null, Option::VALUE_NONE, '仅预览升级对公开范围的影响，与 --upgrade 一起使用')
             ->addOption('upgrade', 'u', Option::VALUE_NONE, '安全升级：仅补充缺失字段/表，不重建、不丢失数据');
     }
 
@@ -40,17 +42,48 @@ class XfrpInstall extends Command
         $driver  = $input->getOption('driver') ?: Env::get('DB_DRIVER', 'mysql');
         $force   = $input->getOption('force');
         $upgrade = $input->getOption('upgrade');
+        $preview = $input->getOption('preview-public');
         $driver  = strtolower($driver);
 
         $output->info('XFrp 数据库初始化');
         $output->info("数据库驱动: {$driver}");
-        if ($upgrade) {
+        if ($preview && (!$upgrade || $force)) {
+            $output->error('--preview-public 必须配合 --upgrade 使用，不能与 --force 同用');
+            return 1;
+        }
+        if ($preview) {
+            $output->info('只读预览公开范围，不执行迁移');
+        } elseif ($upgrade) {
             $output->info('模式: 安全升级（仅补充缺失字段/表，不重建、不丢失数据）');
         }
 
         if (!in_array($driver, ['mysql', 'sqlite'], true)) {
             $output->error("不支持的数据库驱动: {$driver}（仅支持 mysql / sqlite）");
             return 1;
+        }
+
+        // 在创建目录、SQLite 文件和执行任何安装语句之前返回。
+        if ($preview) {
+            try {
+                if ($driver === 'sqlite') {
+                    $path = dirname(__DIR__, 2) . '/' . Env::get('SQLITE_PATH', 'database/xfrp.sqlite');
+                    if (!is_file($path)) {
+                        $output->error('找不到现有 SQLite 数据库，未创建新文件');
+                        return 1;
+                    }
+                    $options = PHP_VERSION_ID >= 80400
+                        ? [\Pdo\Sqlite::ATTR_OPEN_FLAGS => \Pdo\Sqlite::OPEN_READONLY]
+                        : [\PDO::SQLITE_ATTR_OPEN_FLAGS => \PDO::SQLITE_OPEN_READONLY];
+                    $pdo = new \PDO('sqlite:' . $path, null, null, $options);
+                } else {
+                    $pdo = $this->getMysqlPdo();
+                }
+                $this->publicationPlan($pdo, $driver, $output);
+                return 0;
+            } catch (\Throwable $e) {
+                $output->error('无法读取升级清单，请检查数据库连接、表前缀和旧表结构');
+                return 1;
+            }
         }
 
         $initialPassword = '';
@@ -231,6 +264,46 @@ class XfrpInstall extends Command
         $statements = array_filter(array_map('trim', explode(';', $sql)));
 
         return $statements;
+    }
+
+    /** 预览与实际迁移使用同一份条件。只列出关联账号，不读取连接凭据。 */
+    private function publicationPlan(\PDO $pdo, string $driver, Output $output): array
+    {
+        $prefix = (string) Env::get('DB_PREFIX', 'xfrp_');
+        if (!preg_match('/^[A-Za-z0-9_]*$/D', $prefix)) {
+            throw new \InvalidArgumentException('数据库表前缀无效');
+        }
+        $plan = [];
+        foreach (['nodes' => 'owner_id', 'public_nodes' => 'submitter_id'] as $table => $account) {
+            $name = $prefix . $table;
+            $fields = $driver === 'sqlite'
+                ? $pdo->query("PRAGMA table_info({$name})")->fetchAll(\PDO::FETCH_COLUMN, 1)
+                : $pdo->query("SHOW COLUMNS FROM {$name}")->fetchAll(\PDO::FETCH_COLUMN);
+            if (in_array('public_fields', $fields, true)) {
+                $output->writeln("  {$name} 已设置字段权限，保留现有选择");
+                continue;
+            }
+            $managed = $table === 'nodes';
+            $active = in_array('delete_time', $fields, true) ? 'delete_time IS NULL' : '1=1';
+            $visible = $managed ? (in_array('is_public', $fields, true) ? 'is_public=1' : '0=1')
+                : "is_visible=1 AND audit_status='approved'";
+            $plan[$name] = "{$active} AND {$visible}";
+            $other = $managed ? "tag='official'" : '0=1';
+            $who = in_array($account, $fields, true) ? $account : 'NULL';
+            $query = $pdo->query("SELECT id, name, {$who} AS account_id, CASE WHEN {$visible} THEN 1 ELSE 0 END AS published
+                FROM {$name} WHERE {$active} AND (({$visible}) OR ({$other})) ORDER BY id");
+            while ($row = $query->fetch(\PDO::FETCH_ASSOC)) {
+                $action = $row['published'] ? '保留原公开范围（地址、连接 Token、面板和免密入口）'
+                    : '隐藏的 official 节点将停止匿名拉取配置，请改用节点认证或显式公开连接地址';
+                $user = $row['account_id'] ? ($managed ? '所有者' : '提交者') . ' #' . (int) $row['account_id'] : '未关联账号';
+                $label = json_encode($row['name'], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE);
+                $output->writeln("  {$name} #{$row['id']} {$label} · {$user} · {$action}");
+            }
+        }
+        if ($plan) {
+            $output->writeln('  关联账号仅供联系。历史匿名访问无法关联到具体用户，请另行核对现有客户端。');
+        }
+        return $plan;
     }
 
     /**
@@ -443,6 +516,27 @@ class XfrpInstall extends Command
             $output->info('  迁移: 创建 xfrp_jobs 异步任务队列表');
         }
 
+        // 对旧库只在首次添加字段时保留当前已公开节点的授权。新节点默认仅列出目录。
+        foreach ($this->publicationPlan($pdo, $driver, $output) as $name => $visible) {
+            $pdo->exec("ALTER TABLE {$name} ADD COLUMN public_fields INTEGER NOT NULL DEFAULT 0");
+            $pdo->exec("UPDATE {$name} SET public_fields=15 WHERE {$visible}");
+        }
+        $fields = $driver === 'sqlite'
+            ? $pdo->query("PRAGMA table_info({$jobsTable})")->fetchAll(\PDO::FETCH_COLUMN, 1)
+            : $pdo->query("SHOW COLUMNS FROM {$jobsTable}")->fetchAll(\PDO::FETCH_COLUMN);
+        if (!in_array('recheck_key', $fields, true)) {
+            $pdo->exec("ALTER TABLE {$jobsTable} ADD COLUMN recheck_key VARCHAR(64) DEFAULT NULL");
+        }
+        $indexes = $driver === 'sqlite'
+            ? $pdo->query("PRAGMA index_list({$jobsTable})")->fetchAll(\PDO::FETCH_COLUMN, 1)
+            : $pdo->query("SHOW INDEX FROM {$jobsTable}")->fetchAll(\PDO::FETCH_COLUMN, 2);
+        if (!in_array('idx_jobs_recheck', $indexes, true)) {
+            $pdo->exec("CREATE UNIQUE INDEX idx_jobs_recheck ON {$jobsTable}(recheck_key)");
+        }
+        $pdo->exec("CREATE TABLE IF NOT EXISTS {$prefix}ops_signals (
+            signal_key VARCHAR(80) NOT NULL PRIMARY KEY, value_json TEXT NOT NULL
+        )");
+
         // ---- xfrp_public_node_configs 表迁移（公共节点配置历史，旧库缺失时自动创建） ----
         $pncTable = $prefix . 'public_node_configs';
         try {
@@ -621,7 +715,7 @@ class XfrpInstall extends Command
      */
     private function verifyResult(\PDO $pdo, Output $output): void
     {
-        $tables = ['xfrp_users', 'xfrp_nodes', 'xfrp_node_stats', 'xfrp_node_configs', 'xfrp_public_nodes', 'xfrp_public_node_configs', 'xfrp_audit_logs', 'xfrp_invite_codes', 'xfrp_settings', 'xfrp_jobs', 'xfrp_node_stats_daily'];
+        $tables = ['xfrp_users', 'xfrp_nodes', 'xfrp_node_stats', 'xfrp_node_configs', 'xfrp_public_nodes', 'xfrp_public_node_configs', 'xfrp_audit_logs', 'xfrp_invite_codes', 'xfrp_settings', 'xfrp_jobs', 'xfrp_node_stats_daily', 'xfrp_ops_signals'];
 
         $output->info('');
         $output->info('表结构验证：');

@@ -10,6 +10,7 @@ use app\common\service\AiAuditService;
 use app\common\service\AuditLogger;
 use app\common\service\Encryptor;
 use app\common\service\JobService;
+use app\common\service\PublicFields;
 use app\common\service\PublicNodeMonitorService;
 use app\common\service\PublicNodeService;
 use app\common\service\SettingService;
@@ -49,7 +50,7 @@ class PublicNode extends BaseController
 
         $keyword = (string) $this->request->get('keyword', '');
         if ($keyword !== '') {
-            $query->where('name|server_addr|region', 'like', '%' . $keyword . '%');
+            $query->where($isAdmin ? 'name|server_addr|region' : 'name|region', 'like', '%' . $keyword . '%');
         }
 
         $tag = (string) $this->request->get('tag', '');
@@ -72,7 +73,11 @@ class PublicNode extends BaseController
             $query->where('region', $region);
         }
 
-        return paginate($query->paginate($this->pageSize()));
+        $page = $query->paginate($this->pageSize());
+        return success([
+            'items' => array_map(fn ($node) => $this->readableData($node), $page->items()),
+            'total' => $page->total(), 'page' => $page->currentPage(), 'pageSize' => $page->listRows(),
+        ]);
     }
 
     /**
@@ -97,10 +102,13 @@ class PublicNode extends BaseController
             'server_addr', 'server_port', 'dashboard_url', 'token',
             'description', 'is_free', 'bandwidth_limit',
             'submitter_name', 'submitter_contact', 'submitter_email',
-            'sort', 'is_visible',
+            'sort', 'is_visible', 'public_fields',
             'frp_type', 'api_base_url', 'api_user', 'api_password', 'node_token',
             'admin_secret', 'dashboard_token', 'token_refresh_hours',
         ], 'post');
+        if (array_key_exists('public_fields', $data)) {
+            $data['public_fields'] = PublicFields::normalize($data['public_fields']);
+        }
 
         if (empty($data['name']) || empty($data['server_addr'])) {
             return error('节点名称和服务器地址不能为空', 400);
@@ -115,6 +123,7 @@ class PublicNode extends BaseController
                 $data['tag'],
                 $data['sort'],
                 $data['is_visible'],
+                $data['public_fields'],
                 $data['submitter_name'],
                 $data['submitter_contact'],
                 $data['submitter_email'],
@@ -224,7 +233,7 @@ class PublicNode extends BaseController
             return error('无权访问该节点', 403, null, 403);
         }
 
-        $data = $node->toArray();
+        $data = $this->readableData($node);
 
         // Dashboard Token 明文仅管理员/提交者可见（模型 hidden 默认不外泄）
         if ($this->canAccessNode($node)) {
@@ -261,10 +270,13 @@ class PublicNode extends BaseController
             'server_addr', 'server_port', 'dashboard_url', 'token',
             'description', 'is_free', 'bandwidth_limit',
             'submitter_name', 'submitter_contact', 'submitter_email',
-            'sort', 'is_visible',
+            'sort', 'is_visible', 'public_fields',
             'frp_type', 'api_base_url', 'api_user', 'api_password', 'node_token',
             'admin_secret', 'dashboard_token', 'token_refresh_hours',
         ], 'post');
+        if (array_key_exists('public_fields', $data)) {
+            $data['public_fields'] = PublicFields::normalize($data['public_fields']);
+        }
 
         // 字段长度限制、端口范围与 URL 格式校验（与创建一致）
         if ($error = $this->validateNodeFields($data)) {
@@ -273,7 +285,8 @@ class PublicNode extends BaseController
 
         // 非管理员不可修改 tag/排序/可见性（避免绕过审核或将节点伪装为官方）
         if (!$this->isAdmin()) {
-            unset($data['tag'], $data['sort'], $data['is_visible']);
+            unset($data['tag'], $data['sort'], $data['is_visible'], $data['public_fields'],
+                $data['dashboard_token'], $data['admin_secret'], $data['token_refresh_hours']);
         }
 
         if (isset($data['server_port'])) {
@@ -691,6 +704,8 @@ class PublicNode extends BaseController
 
         $jobId = JobService::push(\app\common\job\PublicNodeHealthCheckBatch::type(), [
             'only_due' => false,
+            'operator_id' => (int) $currentUser->id,
+            'operator_name' => (string) $currentUser->username,
             'force'    => true,
         ]);
 
@@ -775,6 +790,26 @@ class PublicNode extends BaseController
     {
         $user = $this->request->currentUser;
         return $user !== null;
+    }
+
+    /** 保留后台只读目录权限，非管理员且非所有者不得借后台目录读取未公开的连接字段。 */
+    private function readableData(PublicNodeModel $node): array
+    {
+        $data = $node->toArray();
+        if ($this->canAccessNode($node)) {
+            return $data;
+        }
+        $fields = $node->is_visible && $node->audit_status === 'approved'
+            ? PublicFields::normalize($node->public_fields ?? 0) : 0;
+        if (!($fields & PublicFields::ADDRESS)) {
+            $data['server_addr'] = '';
+            $data['server_port'] = $data['vhost_http_port'] = $data['vhost_https_port'] = 0;
+        }
+        $data['dashboard_url'] = ($fields & PublicFields::DASHBOARD)
+            ? PublicFields::dashboard((string) $node->dashboard_url) : '';
+        unset($data['api_base_url'], $data['api_user'], $data['submitter_email'], $data['submitter_ip'],
+            $data['submitter_contact'], $data['audit_remark']);
+        return $data;
     }
 
     /**

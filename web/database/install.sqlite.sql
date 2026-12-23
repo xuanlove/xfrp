@@ -62,6 +62,7 @@ CREATE TABLE xfrp_nodes (
   token_refresh_hours INTEGER NOT NULL DEFAULT 0,
   token_refreshed_at TEXT DEFAULT NULL,
   is_public INTEGER NOT NULL DEFAULT 0,
+  public_fields INTEGER NOT NULL DEFAULT 0,
   create_time TEXT DEFAULT NULL,
   update_time TEXT DEFAULT NULL,
   delete_time TEXT DEFAULT NULL
@@ -186,6 +187,7 @@ CREATE TABLE xfrp_public_nodes (
   vhost_https_port INTEGER NOT NULL DEFAULT 0,
   sort INTEGER NOT NULL DEFAULT 0,
   is_visible INTEGER NOT NULL DEFAULT 1,
+  public_fields INTEGER NOT NULL DEFAULT 0,
   create_time TEXT DEFAULT NULL,
   update_time TEXT DEFAULT NULL,
   delete_time TEXT DEFAULT NULL
@@ -215,11 +217,17 @@ CREATE INDEX idx_public_node_configs_version ON xfrp_public_node_configs(node_id
 
 -- 5.1 异步任务队列表
 DROP TABLE IF EXISTS xfrp_jobs;
+CREATE TABLE IF NOT EXISTS xfrp_ops_signals (
+  signal_key VARCHAR(80) NOT NULL PRIMARY KEY,
+  value_json TEXT NOT NULL
+);
+
 CREATE TABLE xfrp_jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   queue TEXT NOT NULL DEFAULT 'default',
   type TEXT NOT NULL,
   payload TEXT NOT NULL,
+  recheck_key VARCHAR(64) DEFAULT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   attempts INTEGER NOT NULL DEFAULT 0,
   max_attempts INTEGER NOT NULL DEFAULT 3,
@@ -231,6 +239,7 @@ CREATE TABLE xfrp_jobs (
   create_time TEXT DEFAULT NULL,
   update_time TEXT DEFAULT NULL
 );
+CREATE UNIQUE INDEX idx_jobs_recheck ON xfrp_jobs(recheck_key);
 CREATE INDEX idx_jobs_queue_status ON xfrp_jobs(queue, status);
 CREATE INDEX idx_jobs_status_available ON xfrp_jobs(status, available_at);
 

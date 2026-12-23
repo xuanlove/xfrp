@@ -154,6 +154,10 @@ onMounted(loadData)
 
 <template>
   <div class="dashboard" v-loading="loading">
+    <div v-if="canViewJobs" class="flex-between mb-16">
+      <el-button plain type="primary" @click="router.push('/operations')">检查系统运行状态</el-button>
+      <el-button text type="primary" @click="router.push('/jobs')">打开任务中心 →</el-button>
+    </div>
     <!-- 统计卡片 -->
     <el-row :gutter="16" class="stat-row">
       <el-col :xs="24" :sm="12" :md="6">
@@ -204,6 +208,7 @@ onMounted(loadData)
       </el-col>
       <el-col v-if="canViewJobs" :xs="24" :sm="12" :md="6">
         <StatCard
+          style="cursor: pointer" @click="router.push('/jobs?status=pending')"
           title="待执行任务"
           :value="jobStats?.pending ?? '—'"
           :icon="Document"

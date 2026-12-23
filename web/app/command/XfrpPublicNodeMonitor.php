@@ -31,6 +31,8 @@ use think\console\Output;
  */
 class XfrpPublicNodeMonitor extends Command
 {
+    use TracksSchedule;
+
     protected function configure()
     {
         $this->setName('xfrp:public-node-monitor')
@@ -39,7 +41,7 @@ class XfrpPublicNodeMonitor extends Command
             ->addOption('all', null, Option::VALUE_NONE, '忽略监控间隔，检测全部公共节点（配合 --now）');
     }
 
-    protected function execute(Input $input, Output $output)
+    protected function runScheduled(Input $input, Output $output)
     {
         $config = (new SettingService())->getMonitorConfig();
 

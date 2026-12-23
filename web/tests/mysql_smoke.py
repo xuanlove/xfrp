@@ -71,6 +71,21 @@ switch ($argv[1]) {
     case 'claim':
         echo (new JobService())->reserve()?->id ?? 'none';
         break;
+    case 'recheck':
+        $controller = new \app\admin\controller\Job($app);
+        $request = (new \think\Request())->withRoute(['id' => 1])->withPost(['node_id' => 1]);
+        $request->currentUser = User::where('username', 'fixture-admin')->findOrFail();
+        (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);
+        $result = $controller->recheck()->getData()['data'];
+        echo $result['job_id'];
+        break;
+    case 'filter':
+        $controller = new \app\admin\controller\Job($app);
+        $request = (new \think\Request())->withGet(['node_id' => 1]);
+        $request->currentUser = User::where('username', 'fixture-admin')->findOrFail();
+        (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);
+        echo $controller->index()->getData()['data']['total'];
+        break;
     case 'deploy':
         $node = Node::where('name', 'fixture-node')->findOrFail();
         $operator = User::where('username', 'fixture-admin')->findOrFail();
@@ -137,8 +152,21 @@ def main():
 
             print(php("install-fixture.php"))
             sql("ALTER TABLE xfrp_users DROP COLUMN totp_secret", schema)
+            sql("ALTER TABLE xfrp_nodes DROP COLUMN public_fields", schema)
+            sql("ALTER TABLE xfrp_public_nodes DROP COLUMN public_fields", schema)
+            sql("ALTER TABLE xfrp_jobs DROP INDEX idx_jobs_recheck, DROP COLUMN recheck_key", schema)
+            sql("DROP TABLE xfrp_ops_signals", schema)
+            sql("INSERT INTO xfrp_public_nodes(name, server_addr, submitter_id, dashboard_token) "
+                "SELECT 'preview-example', 'example.invalid', id, 'preview-private-token' FROM xfrp_users", schema)
+            preview = php("think", "xfrp:install", "--upgrade", "--preview-public")
+            assert "preview-example" in preview and "提交者 #" in preview
+            assert "example.invalid" not in preview and "preview-private-token" not in preview
+            assert not sql("SHOW COLUMNS FROM xfrp_public_nodes LIKE 'public_fields'", schema)
+            assert not sql("SHOW TABLES LIKE 'xfrp_ops_signals'", schema)
+            print("MySQL read-only publication preview and redaction passed")
             for _ in range(2):
                 php("think", "xfrp:install", "--upgrade")
+            assert sql("SELECT public_fields FROM xfrp_public_nodes WHERE name='preview-example'", schema) == "15"
             assert sql("SHOW COLUMNS FROM xfrp_users LIKE 'totp_secret'", schema).startswith("totp_secret\t")
             assert sql("SELECT username FROM xfrp_users", schema) == "fixture-admin"
             print("MySQL repeated upgrade and account preservation passed")
@@ -155,6 +183,17 @@ def main():
             assert compete("deploy") == ["2", "conflict"]
             assert sql("SELECT COUNT(*) FROM xfrp_node_configs WHERE version = 2", schema) == "1"
             print("MySQL worker lease and configuration version contention passed")
+
+            # Reuse the isolated worker fixture. Competing requests must return a single child.
+            sql("""UPDATE xfrp_jobs SET status='completed',
+                result='{"items":[{"id":1,"raw_status":"down"}]}' WHERE id=1""", schema)
+            children = compete("recheck")
+            assert children[0].isdigit() and children[0] == children[1], children
+            assert sql("SELECT COUNT(*) FROM xfrp_jobs WHERE recheck_key='1:1'", schema) == "1"
+            assert php("worker-fixture.php", "filter") == "2"
+            php("think", "xfrp:node-monitor")
+            assert sql("SELECT COUNT(*) FROM xfrp_ops_signals WHERE signal_key='cron:node-monitor'", schema) == "1"
+            print("MySQL concurrent recheck, target filtering and scheduling evidence passed")
 
             php("think", "xfrp:backup")
             copies = list((site / "runtime/backups").glob("*.sql.gz"))

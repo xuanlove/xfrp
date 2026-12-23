@@ -30,6 +30,8 @@ use think\console\Output;
  */
 class XfrpNodeMonitor extends Command
 {
+    use TracksSchedule;
+
     protected function configure()
     {
         $this->setName('xfrp:node-monitor')
@@ -38,7 +40,7 @@ class XfrpNodeMonitor extends Command
             ->addOption('all', null, Option::VALUE_NONE, '忽略监控间隔，检测全部节点（配合 --now）');
     }
 
-    protected function execute(Input $input, Output $output)
+    protected function runScheduled(Input $input, Output $output)
     {
         $config = (new SettingService())->getMonitorConfig();
 

@@ -34,6 +34,8 @@ use think\console\Output;
  */
 class XfrpCleanup extends Command
 {
+    use TracksSchedule;
+
     protected function configure()
     {
         $this->setName('xfrp:cleanup')
@@ -44,7 +46,7 @@ class XfrpCleanup extends Command
             ->addOption('dry-run', null, Option::VALUE_NONE, '仅统计待清理数量，不实际删除');
     }
 
-    protected function execute(Input $input, Output $output)
+    protected function runScheduled(Input $input, Output $output)
     {
         $dryRun = (bool) $input->getOption('dry-run');
         $setting = new SettingService();

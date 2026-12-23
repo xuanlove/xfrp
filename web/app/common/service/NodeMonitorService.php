@@ -39,6 +39,7 @@ class NodeMonitorService
         $config   = $monitorConfig ?? (new SettingService())->getMonitorConfig();
         $checker  = new NodeHealthChecker();
         $result   = $checker->checkNode($node);
+        Operations::check((int) $node->id, $result);
         $raw      = $result['status'];              // 本次检测原始状态
         $old      = (string) $node->status;         // 当前生效状态
         $failures = (int) ($node->check_failures ?? 0);

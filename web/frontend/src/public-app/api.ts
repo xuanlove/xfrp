@@ -26,6 +26,7 @@ export interface PublicNodeItem {
   bandwidth_limit: string
   description: string
   dashboard_url: string
+  dashboard_token?: string
   // 连接信息
   server_addr: string
   server_port: number

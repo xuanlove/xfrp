@@ -32,6 +32,8 @@ use think\facade\Env;
  */
 class XfrpBackup extends Command
 {
+    use TracksSchedule;
+
     protected function configure()
     {
         $this->setName('xfrp:backup')
@@ -41,7 +43,7 @@ class XfrpBackup extends Command
             ->addOption('no-gzip', null, Option::VALUE_NONE, 'MySQL 备份不压缩（默认 gzip）');
     }
 
-    protected function execute(Input $input, Output $output)
+    protected function runScheduled(Input $input, Output $output)
     {
         $driver = strtolower((string) Env::get('DB_DRIVER', 'mysql'));
         $outDir = (string) $input->getOption('out');
