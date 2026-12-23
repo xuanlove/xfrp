@@ -66,6 +66,7 @@ jobs:
       - run: make -C frp build
       - run: bash -n web/public/install.sh
       - run: python3 web/tests/xfrp_smoke.py
+      - run: python3 web/tests/quick_config_smoke.py
       - run: make -C frp e2e
         env:
           CONCURRENCY: '4'
@@ -127,6 +128,60 @@ jobs:
           XFRP_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
           XFRP_TEST_MYSQL_PASSWORD: xfrp-ci-fixture
 
+  web-package:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: xfrp-ci-fixture
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "mysqladmin ping --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: curl, mbstring, openssl, pdo_mysql, pdo_sqlite, sqlite3, gd, zlib
+          coverage: none
+          tools: composer:v2
+      - name: Install MySQL client if needed
+        run: |
+          if ! command -v mysql || ! command -v mysqldump; then
+            sudo apt-get update
+            sudo apt-get install -y mysql-client
+          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - uses: actions/checkout@v6
+        with:
+          ref: d375d01baf0f372859b31ba0eabe55d69b048537 # v0.70.1
+          path: previous-version
+          sparse-checkout: web/database
+      - name: Build production Web ZIP from Git
+        env:
+          WEB_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: python3 web/deploy/build_web.py --output web-release --version "$WEB_VERSION"
+      - name: Test packaged Web on SQLite and MySQL without build tools on PATH
+        run: python3 web/tests/web_package_smoke.py web-release previous-version/web/database
+        env:
+          XFRP_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          XFRP_TEST_MYSQL_PASSWORD: xfrp-ci-fixture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xfrp-web
+          path: web-release/*
+          if-no-files-found: error
+
   windows-integration:
     runs-on: windows-latest
     steps:
@@ -162,6 +217,8 @@ jobs:
           openssl version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python web/tests/xfrp_smoke.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python web/tests/quick_config_smoke.py
       - name: Test Windows proxy and Dashboard API paths
         working-directory: frp
         run: |
@@ -171,7 +228,7 @@ jobs:
 
   release:
     if: github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref_type == 'tag'
-    needs: [go, integration, mysql, windows-integration]
+    needs: [go, integration, mysql, windows-integration, web-package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -186,13 +243,20 @@ jobs:
           node-version: '22'
       - run: sh package.sh
         working-directory: frp
+      - uses: actions/download-artifact@v4
+        with:
+          name: xfrp-web
+          path: web-release
+      - name: Verify Web package
+        working-directory: web-release
+        run: sha256sum -c *.sha256
       - name: Create draft in this repository
         working-directory: frp
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$GITHUB_REF_NAME" = "v$(./bin/frps --version)"
-          gh release create "$GITHUB_REF_NAME" release/packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" release/packages/* ../web-release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes
 
   images:
     if: github.event_name == 'release'

@@ -14,6 +14,8 @@
 
 package model
 
+import "github.com/fatedier/frp/client/configmgmt"
+
 // QuickConfigFetchRequest is the request body for POST /api/config/fetch.
 // It tells frpc to contact an XFrp management backend to pull the common
 // section configuration for a specific node.
@@ -32,6 +34,7 @@ type QuickConfigFetchRequest struct {
 
 // QuickConfigFetchResp is the response for POST /api/config/fetch.
 type QuickConfigFetchResp struct {
+	Changes []string `json:"changes,omitempty"`
 	// Format is the format of the returned content ("toml" or "json").
 	Format string `json:"format"`
 	// Content is the raw configuration content string.
@@ -61,6 +64,7 @@ type QuickConfigApplyRequest struct {
 
 // QuickConfigApplyResp is the response for POST /api/config/apply.
 type QuickConfigApplyResp struct {
+	State configmgmt.QuickState `json:"state"`
 	// Applied indicates whether the configuration was successfully applied.
 	Applied bool `json:"applied"`
 	// Warnings contains non-fatal issues encountered during the merge.

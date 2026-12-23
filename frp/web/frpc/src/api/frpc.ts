@@ -107,6 +107,7 @@ export interface QuickConfigNodeInfo {
 }
 
 export interface QuickConfigFetchResp {
+  changes?: string[]
   format: string
   content: string
   config_json: Record<string, any>
@@ -117,7 +118,25 @@ export interface QuickConfigApplyRequest {
   config_json: Record<string, any>
 }
 
+export interface QuickState {
+  connected: boolean
+  address: string
+  port: number
+  file: string
+  backup?: string
+  changes?: string[]
+  trial?: string
+  restore?: string
+  reason?: string
+  disk: 'unknown' | 'saved' | 'different'
+}
+
+export const getQuickState = () => http.get<QuickState>('/api/config/quick', { cache: 'no-store' })
+export const confirmQuick = (id: string, restore: boolean) =>
+  http.post<QuickState>(restore ? '/api/config/restore' : '/api/config/save', { id })
+
 export interface QuickConfigApplyResp {
+  state: QuickState
   applied: boolean
   warnings?: string[]
 }

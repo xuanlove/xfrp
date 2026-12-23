@@ -20,6 +20,7 @@ import (
 )
 
 type fakeConfigManager struct {
+	configmgmt.QuickManager
 	reloadFromFileFn      func(strict bool) error
 	readConfigFileFn      func() (string, error)
 	writeConfigFileFn     func(content []byte) error
@@ -41,7 +42,6 @@ type fakeConfigManager struct {
 	deleteStoreVisitFn  func(name string) error
 	gracefulCloseFn     func(d time.Duration)
 	getCommonConfigFn   func() *v1.ClientCommonConfig
-	applyCommonConfigFn func(common *v1.ClientCommonConfig) error
 }
 
 func (m *fakeConfigManager) ReloadFromFile(strict bool) error {
@@ -179,13 +179,6 @@ func (m *fakeConfigManager) GracefulClose(d time.Duration) {
 func (m *fakeConfigManager) GetCommonConfig() *v1.ClientCommonConfig {
 	if m.getCommonConfigFn != nil {
 		return m.getCommonConfigFn()
-	}
-	return nil
-}
-
-func (m *fakeConfigManager) ApplyCommonConfig(common *v1.ClientCommonConfig) error {
-	if m.applyCommonConfigFn != nil {
-		return m.applyCommonConfigFn(common)
 	}
 	return nil
 }
