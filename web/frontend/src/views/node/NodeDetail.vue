@@ -313,6 +313,34 @@ onMounted(() => {
         :has-dashboard="Boolean(node.api_base_url)" @checked="refreshAfterCheck" />
     </div>
 
+    <el-card v-if="node && auth.canManageNodes" shadow="never" class="mb-16">
+      <template #header>
+        <div class="flex-between">
+          <b>接入检查</b>
+          <el-button link type="primary" @click="router.push('/jobs?scope=node&node_id=' + nodeId)">相关巡检 →</el-button>
+        </div>
+      </template>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="节点上报">
+          <el-tag v-if="node.heartbeat_stale" type="warning">心跳已过期</el-tag>
+          {{ node.last_heartbeat_at ? '最近心跳 ' + formatDateTime(node.last_heartbeat_at) : '等待首次心跳，请核对上报地址和节点 ID' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="管理端回访">
+          <template v-if="node.last_probe">
+            TCP {{ node.last_probe.tcp ? '可达' : '未连通' }} · Dashboard {{ node.last_probe.api ? '可达' : '未确认' }}
+            <br>{{ node.last_probe.detail || '已确认 frp 服务' }}
+            · {{ new Date(node.last_probe.at * 1000).toLocaleString() }}
+          </template>
+          <span v-else>尚无记录，请点击「立即检测」</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="配置版本">
+          平台 v{{ node.config_version }} · 节点保存 {{ node.reported_versions?.saved || '未上报' }}
+          · 运行 {{ node.reported_versions?.applied || '未上报' }}
+          <el-tag v-if="(node.reported_versions?.saved || 0) > (node.reported_versions?.applied || 0)" type="warning">已保存，待生效</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="业务隧道">未验证 · 需用客户端实际收发</el-descriptions-item>
+      </el-descriptions>
+    </el-card>
     <el-card shadow="never">
       <el-tabs v-model="activeTab" @tab-change="handleTabChange">
         <!-- 概览 -->

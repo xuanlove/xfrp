@@ -54,6 +54,18 @@ const router = createRouter({
           meta: { title: '仪表盘' },
         },
         {
+          path: 'operations',
+          name: 'Operations',
+          component: () => import('@/views/system/Operations.vue'),
+          meta: { title: '运行状态', roles: ['superadmin', 'admin', 'operator'] },
+        },
+        {
+          path: 'jobs',
+          name: 'Jobs',
+          component: () => import('@/views/system/Jobs.vue'),
+          meta: { title: '任务中心', roles: ['superadmin', 'admin', 'operator'] },
+        },
+        {
           path: 'nodes',
           name: 'NodeList',
           component: () => import('@/views/node/NodeList.vue'),

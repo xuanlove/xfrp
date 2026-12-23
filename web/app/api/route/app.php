@@ -28,7 +28,7 @@ Route::group('public', function () {
     Route::get('nodes/featured', 'PublicNode/featured');
     // GET  /api/public/nodes/:id     单条详情（脱敏）
     Route::get('nodes/:id', 'PublicNode/detail')->pattern(['id' => '\d+']);
-    // POST /api/public/nodes/submit  社区提交公共节点（无需登录）
+    // POST /api/public/nodes/submit  社区提交公共节点（需登录）
     Route::post('nodes/submit', 'PublicNode/submit');
 });
 

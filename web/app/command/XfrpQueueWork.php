@@ -52,6 +52,9 @@ class XfrpQueueWork extends Command
         $idle      = 0;
 
         while (true) {
+            if (!$once && (!$queue || $queue === 'default')) {
+                \app\common\service\Operations::pulse($sleep);
+            }
             $report = $service->runNext($queue);
 
             if ($report === null) {

@@ -443,6 +443,37 @@ class XfrpInstall extends Command
             $output->info('  迁移: 创建 xfrp_jobs 异步任务队列表');
         }
 
+        // 对旧库只在首次添加字段时保留当前已公开节点的授权。新节点默认仅列出目录。
+        foreach (['nodes' => 'is_public=1', 'public_nodes' => "is_visible=1 AND audit_status='approved'"] as $table => $visible) {
+            $name = $prefix . $table;
+            $fields = $driver === 'sqlite'
+                ? $pdo->query("PRAGMA table_info({$name})")->fetchAll(\PDO::FETCH_COLUMN, 1)
+                : $pdo->query("SHOW COLUMNS FROM {$name}")->fetchAll(\PDO::FETCH_COLUMN);
+            if (!in_array('public_fields', $fields, true)) {
+                $rows = $pdo->query("SELECT id, name FROM {$name} WHERE {$visible}")->fetchAll(\PDO::FETCH_ASSOC);
+                foreach ($rows as $row) {
+                    $output->writeln("  保留原公开范围（地址、连接 Token、面板和免密入口），请复核 {$name} #{$row['id']} " . json_encode($row['name'], JSON_UNESCAPED_UNICODE));
+                }
+                $pdo->exec("ALTER TABLE {$name} ADD COLUMN public_fields INTEGER NOT NULL DEFAULT 0");
+                $pdo->exec("UPDATE {$name} SET public_fields=15 WHERE {$visible}");
+            }
+        }
+        $fields = $driver === 'sqlite'
+            ? $pdo->query("PRAGMA table_info({$jobsTable})")->fetchAll(\PDO::FETCH_COLUMN, 1)
+            : $pdo->query("SHOW COLUMNS FROM {$jobsTable}")->fetchAll(\PDO::FETCH_COLUMN);
+        if (!in_array('recheck_key', $fields, true)) {
+            $pdo->exec("ALTER TABLE {$jobsTable} ADD COLUMN recheck_key VARCHAR(64) DEFAULT NULL");
+        }
+        $indexes = $driver === 'sqlite'
+            ? $pdo->query("PRAGMA index_list({$jobsTable})")->fetchAll(\PDO::FETCH_COLUMN, 1)
+            : $pdo->query("SHOW INDEX FROM {$jobsTable}")->fetchAll(\PDO::FETCH_COLUMN, 2);
+        if (!in_array('idx_jobs_recheck', $indexes, true)) {
+            $pdo->exec("CREATE UNIQUE INDEX idx_jobs_recheck ON {$jobsTable}(recheck_key)");
+        }
+        $pdo->exec("CREATE TABLE IF NOT EXISTS {$prefix}ops_signals (
+            signal_key VARCHAR(80) NOT NULL PRIMARY KEY, value_json TEXT NOT NULL
+        )");
+
         // ---- xfrp_public_node_configs 表迁移（公共节点配置历史，旧库缺失时自动创建） ----
         $pncTable = $prefix . 'public_node_configs';
         try {
@@ -621,7 +652,7 @@ class XfrpInstall extends Command
      */
     private function verifyResult(\PDO $pdo, Output $output): void
     {
-        $tables = ['xfrp_users', 'xfrp_nodes', 'xfrp_node_stats', 'xfrp_node_configs', 'xfrp_public_nodes', 'xfrp_public_node_configs', 'xfrp_audit_logs', 'xfrp_invite_codes', 'xfrp_settings', 'xfrp_jobs', 'xfrp_node_stats_daily'];
+        $tables = ['xfrp_users', 'xfrp_nodes', 'xfrp_node_stats', 'xfrp_node_configs', 'xfrp_public_nodes', 'xfrp_public_node_configs', 'xfrp_audit_logs', 'xfrp_invite_codes', 'xfrp_settings', 'xfrp_jobs', 'xfrp_node_stats_daily', 'xfrp_ops_signals'];
 
         $output->info('');
         $output->info('表结构验证：');

@@ -95,6 +95,12 @@ export interface Node {
   token_refresh_hours: number
   token_refreshed_at: string | null
   is_public: boolean
+  has_auth_token?: boolean
+  heartbeat_stale?: boolean
+  has_dashboard_token?: boolean
+  public_fields: number
+  last_probe?: { at: number; tcp: boolean; api: boolean; verified: boolean; detail: string } | null
+  reported_versions?: { at: number; saved: number; applied: number } | null
   create_time: string
   update_time: string
   // 一键安装命令（后端根据节点信息生成）
@@ -350,6 +356,8 @@ export type AuditStatus = 'pending' | 'approved' | 'rejected'
 
 // 公共节点
 export interface PublicNode {
+  is_visible: number
+  public_fields: number
   id: number
   name: string
   tag: 'official' | 'public'
@@ -627,7 +635,9 @@ export interface Job {
   id: number
   queue: string
   type: string
-  payload: Record<string, unknown>
+  operator: string
+  node_id: number
+  parent_id: number
   status: JobStatus
   status_text?: string
   attempts: number

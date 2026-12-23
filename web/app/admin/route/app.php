@@ -101,10 +101,13 @@ Route::group('settings', function () {
     Route::post('ai-test', 'Setting/aiTest');
 })->completeMatch(true);
 
-// 异步任务队列（只读：列表/详情，供批量审核等前端轮询进度）
+Route::get('operations', 'Job/operations')->completeMatch(true);
+
+// 异步任务队列和受限单节点复查
 Route::group('jobs', function () {
     Route::get('', 'Job/index');
     Route::get(':id', 'Job/read');
+    Route::post(':id/recheck', 'Job/recheck');
 })->pattern(['id' => '\d+'])->completeMatch(true);
 
 // 审计日志

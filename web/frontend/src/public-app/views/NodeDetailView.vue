@@ -100,7 +100,7 @@ onMounted(loadNode)
           <el-descriptions-item label="节点类型">
             {{ node.frp_type_text || '-' }}
           </el-descriptions-item>
-          <el-descriptions-item label="服务器地址">
+          <el-descriptions-item v-if="node.server_addr" label="服务器地址">
             <span class="detail-addr">{{ node.server_addr }}:{{ node.server_port }}</span>
             <el-button
               text
@@ -110,7 +110,7 @@ onMounted(loadNode)
               @click="handleCopyText(node.server_addr + ':' + node.server_port)"
             >复制</el-button>
           </el-descriptions-item>
-          <el-descriptions-item label="Token">
+          <el-descriptions-item v-if="node.has_token" label="Token">
             <template v-if="node.has_token">
               <span class="detail-token">{{ node.token }}</span>
               <el-button
@@ -174,16 +174,16 @@ onMounted(loadNode)
           <el-descriptions-item label="带宽限制">
             {{ node.bandwidth_limit || '不限' }}
           </el-descriptions-item>
-          <el-descriptions-item label="Dashboard">
+          <el-descriptions-item v-if="node.dashboard_url" label="Dashboard">
             <a
               v-if="sanitizeUrl(node.dashboard_url)"
-              :href="sanitizeUrl(node.dashboard_url)"
+              :href="sanitizeUrl(node.dashboard_url) + (node.dashboard_token ? '?token=' + encodeURIComponent(node.dashboard_token) : '')"
               target="_blank"
               rel="noopener noreferrer"
               class="detail-link"
             >
               <el-icon><Link /></el-icon>
-              访问 Dashboard
+              {{ node.dashboard_token ? '免密访问 Dashboard' : '访问 Dashboard' }}
             </a>
             <span v-else>-</span>
           </el-descriptions-item>

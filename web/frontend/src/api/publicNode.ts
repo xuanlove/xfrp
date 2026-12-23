@@ -25,6 +25,8 @@ export interface PublicNodeListQuery {
 
 // 公共节点创建/更新参数
 export interface PublicNodePayload {
+  public_fields?: number
+  is_visible?: boolean
   name: string
   tag: 'official' | 'public'
   region: string
@@ -47,6 +49,10 @@ export interface PublicNodePayload {
   // Dashboard Token 及自动刷新
   dashboard_token?: string
   token_refresh_hours?: number
+}
+
+export function checkAllPublicNodes() {
+  return http.post<{ job_id: number | null; total: number }>('/admin/public-nodes/check-all')
 }
 
 // 获取公共节点列表

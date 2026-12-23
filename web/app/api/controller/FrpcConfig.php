@@ -18,8 +18,7 @@ use app\common\service\Encryptor;
  *
  * 鉴权策略（在控制器内处理）：
  *  - 优先校验 X-Node-Token（私有节点，需匹配 node_token_encrypted）
- *  - 若 tag=official，允许无 token 访问
- *  - 若 tag=public 且 is_public=1，允许无 token 访问
+ *  - 仅显式公开连接地址的官方或公共节点允许匿名获取受保护的配置
  *  - 其他情况返回 401（默认拒绝）
  *
  * token 安全：默认返回占位符 [PROTECTED]；
@@ -128,22 +127,11 @@ class FrpcConfig extends BaseController
         return hash_equals($decrypted, $token);
     }
 
-    /**
-     * 判断节点是否为公开可访问节点（无需 token）
-     * - tag=official：官方节点，配置公开
-     * - tag=public 且 is_public=1：自建节点已明确公开
-     *
-     * 默认拒绝：未知标签、私有节点、未标记公开的节点一律返回 false。
-     */
     protected function isOpenNode(Node $node): bool
     {
-        $tag = (string) ($node->tag ?? '');
-        if ($tag === 'official') {
-            return true;
-        }
-        if ($tag === 'public') {
-            return (int)($node->is_public ?? 0) === 1;
-        }
-        return false;
+        return in_array($node->tag, ['official', 'public'], true)
+            && (int) $node->is_public === 1
+            && (bool) (\app\common\service\PublicFields::normalize($node->public_fields ?? 0)
+                & \app\common\service\PublicFields::ADDRESS);
     }
 }

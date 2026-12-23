@@ -20,13 +20,15 @@ use app\common\model\Job as JobModel;
  *   由 php think xfrp:queue-work 常驻消费，也可在请求内调用 runNext() 同步消化。
  *
  * 特性：
- *   - 失败自动重试（attempts < max_attempts），指数退避 60s * attempts
+ *   - 失败自动重试（attempts < max_attempts），线性退避 60s * attempts
  *   - processing 超时（>30 分钟）的任务可被重新认领
  */
 class JobService
 {
     /** 任务类型 => 处理器映射 */
     public const HANDLERS = [
+        'node_recheck' => \app\common\job\NodeRecheck::class,
+        'public_node_recheck' => \app\common\job\PublicNodeRecheck::class,
         'public_node_auto_audit_batch'  => PublicNodeAutoAuditBatch::class,
         'public_node_auto_audit'        => PublicNodeAutoAudit::class,
         'notify_audit_result'           => NotifyAuditResult::class,
@@ -48,7 +50,7 @@ class JobService
      * 入队
      * @return int 任务ID
      */
-    public static function push(string $type, array $payload = [], int $delaySeconds = 0, string $queue = 'default'): int
+    public static function push(string $type, array $payload = [], int $delaySeconds = 0, string $queue = 'default', ?string $recheckKey = null): int
     {
         if (!isset(self::HANDLERS[$type])) {
             throw new \InvalidArgumentException("未注册的任务类型: {$type}");
@@ -60,7 +62,8 @@ class JobService
             'payload'      => json_encode($payload, JSON_UNESCAPED_UNICODE),
             'status'       => 'pending',
             'attempts'     => 0,
-            'max_attempts' => 3,
+            'max_attempts' => $recheckKey === null ? 3 : 1,
+            ...($recheckKey !== null ? ['recheck_key' => $recheckKey] : []),
             'available_at' => date('Y-m-d H:i:s', time() + max(0, $delaySeconds)),
         ]);
 

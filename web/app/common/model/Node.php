@@ -23,6 +23,7 @@ class Node extends Model
 
     // 字段类型转换
     protected $type = [
+        'public_fields' => 'integer',
         'server_port'        => 'integer',
         'config_version'     => 'integer',
         'owner_id'           => 'integer',

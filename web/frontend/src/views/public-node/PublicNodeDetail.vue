@@ -123,7 +123,7 @@ onMounted(loadNode)
           <el-descriptions-item label="标签">
             {{ node.tag === 'official' ? '官方' : '公共' }}
           </el-descriptions-item>
-          <el-descriptions-item label="服务器地址">
+          <el-descriptions-item v-if="node.server_addr" label="服务器地址">
             <span class="mono">{{ node.server_addr }}:{{ node.server_port }}</span>
             <el-button text type="primary" size="small" :icon="CopyDocument" @click="handleCopy(`${node.server_addr}:${node.server_port}`)">
               复制

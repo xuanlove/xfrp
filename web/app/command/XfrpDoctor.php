@@ -8,6 +8,7 @@ use think\console\Input;
 use think\console\input\Option;
 use think\console\Output;
 use think\facade\Db;
+use app\common\service\Operations;
 use think\facade\Env;
 
 /**
@@ -25,7 +26,7 @@ use think\facade\Env;
  *   6. Redis：未配置时对多实例部署给出文件状态警告
  *      （登录锁定 / 限速 / 验证码 / JWT 黑名单文件回退均为单实例实现，
  *       多 Web 实例必须配置 Redis，否则状态互不可见）
- *   7. Queue Worker 运行状态（通过 xfrp_jobs 最近活动推断）
+ *   7. Queue Worker 运行状态（存活心跳与积压时间）
  *   8. 定时任务配置建议（node_monitor 最近活动推断）
  *
  * 退出码：0 = 全部通过（含警告）；1 = 存在错误项
@@ -49,11 +50,12 @@ class XfrpDoctor extends Command
 
         $this->checkPhp($output);
         $this->checkSecrets($output);
-        $this->checkRuntime($output);
+        $runtime = $this->checkRuntime($output);
         $this->checkRedis($output);
 
         if (!$input->getOption('skip-db')) {
             $this->checkDatabase($output);
+            Operations::record('doctor', ['runtime' => $runtime, 'php' => PHP_VERSION]);
             $this->checkQueueWorker($output);
             $this->checkCron($output);
         } else {
@@ -132,19 +134,16 @@ class XfrpDoctor extends Command
         $output->writeln('');
     }
 
-    protected function checkRuntime(Output $output): void
+    protected function checkRuntime(Output $output): string
     {
         $output->writeln('[运行时目录]');
-        $runtime = runtime_path();
-        if (!is_dir($runtime)) {
-            @mkdir($runtime, 0755, true);
-        }
-        if (is_writable($runtime)) {
-            $output->writeln("  [OK] runtime 目录可写（{$runtime}）");
+        $error = Operations::runtimeProbe(runtime_path());
+        if ($error === '') {
+            $output->writeln('  [OK] runtime 临时文件创建、写入、读回和删除正常');
         } else {
-            $this->fail($output, "runtime 目录不可写（{$runtime}），请检查权限");
+            $this->fail($output, 'runtime ' . $error . '，请检查权限');
         }
-        $output->writeln('');
+        return $error;
     }
 
     protected function checkRedis(Output $output): void
@@ -215,7 +214,7 @@ class XfrpDoctor extends Command
 
         // 核心表检查
         $prefix = Db::connect()->getConfig('prefix');
-        $tables = ['users', 'nodes', 'node_stats', 'node_configs', 'public_nodes', 'settings', 'audit_logs', 'jobs', 'node_stats_daily'];
+        $tables = ['users', 'nodes', 'node_stats', 'node_configs', 'public_nodes', 'settings', 'audit_logs', 'jobs', 'node_stats_daily', 'ops_signals'];
         $missing = [];
         foreach ($tables as $t) {
             try {
@@ -235,66 +234,29 @@ class XfrpDoctor extends Command
     protected function checkQueueWorker(Output $output): void
     {
         $output->writeln('[异步 Queue Worker]');
-        $prefix = Db::connect()->getConfig('prefix');
         try {
-            $pending = (int) Db::query("SELECT COUNT(*) AS c FROM {$prefix}jobs WHERE status='pending'")[0]['c'] ?? 0;
-            $oldestPending = Db::query(
-                "SELECT available_at FROM {$prefix}jobs WHERE status='pending' ORDER BY id ASC LIMIT 1"
-            )[0]['available_at'] ?? null;
-
-            $output->writeln("  [INFO] 待处理任务 {$pending} 条");
-
-            // 通过 pending 最老可用时间推断 worker 是否停摆：
-            // 正常 worker 会及时消费，若最老任务已等待超过 10 分钟，大概率没有 worker 在跑
-            if ($oldestPending !== null) {
-                $waitSec = time() - strtotime((string) $oldestPending);
-                if ($waitSec > 600) {
-                    $output->writeln("  [WARN] 最老任务已等待 " . (int) ($waitSec / 60) . " 分钟：Queue Worker 可能未运行");
-                    $output->writeln('        启动: php think xfrp:queue-work（建议 systemd/supervisor 守护，见 web/deploy/）');
-                } else {
-                    $output->writeln('  [OK] 队列消费正常（无长时间积压）');
-                }
-            } else {
-                $output->writeln('  [OK] 队列为空（无法判断 worker 存活，若无异步任务需求可忽略）');
-            }
-
-            // 崩溃遗留的 processing 任务
-            $stuck = (int) Db::query(
-                "SELECT COUNT(*) AS c FROM {$prefix}jobs WHERE status='processing' AND reserved_at < '" . date('Y-m-d H:i:s', time() - 1800) . "'"
-            )[0]['c'] ?? 0;
-            if ($stuck > 0) {
-                $output->writeln("  [WARN] 有 {$stuck} 条 processing 任务超 30 分钟未完成（Worker 崩溃遗留，重启后会自动重认领）");
-            }
+            $w = Operations::worker();
+            $message = match ($w['state']) {
+                'ok' => '[OK] 最近收到常驻 Worker 心跳',
+                'stale' => '[WARN] 心跳过期，请核对长任务与进程守护状态',
+                default => '[INFO] 尚无常驻 Worker 心跳',
+            };
+            $output->writeln("  {$message}，到期待执行 {$w['due']}，最长等待 {$w['wait']} 秒，超期租约 {$w['stats']['lease_expired']}");
         } catch (\Throwable $e) {
-            $output->writeln('  [SKIP] 队列状态检查失败: ' . $e->getMessage());
+            $output->writeln('  [SKIP] 请检查数据库与迁移状态');
         }
-        $output->writeln('');
     }
 
     protected function checkCron(Output $output): void
     {
         $output->writeln('[定时任务]');
         try {
-            $prefix = Db::connect()->getConfig('prefix');
-            $row = Db::query(
-                "SELECT MAX(create_time) AS latest FROM {$prefix}node_stats"
-            )[0]['latest'] ?? null;
-            if ($row === null) {
-                $output->writeln('  [INFO] 尚无统计数据，无法判断巡检 cron 是否配置');
-                $output->writeln('        请确认 crontab 已加入 xfrp:node-monitor / xfrp:public-node-monitor / xfrp:token-refresh');
-            } else {
-                $ageMin = (int) ((time() - strtotime((string) $row)) / 60);
-                if ($ageMin > 15) {
-                    $output->writeln("  [WARN] 最新统计快照为 {$ageMin} 分钟前：巡检 cron 可能未配置或未运行");
-                } else {
-                    $output->writeln("  [OK] 巡检正常运行（最新快照 {$ageMin} 分钟前）");
-                }
+            foreach (Operations::schedules() as $row) {
+                $output->writeln("  xfrp:{$row['name']} {$row['state']}，预期间隔 {$row['interval']} 秒");
             }
-            $output->writeln('  [INFO] 建议加入 xfrp:cleanup（每日数据保留清理）');
         } catch (\Throwable $e) {
-            $output->writeln('  [SKIP] 定时任务检查失败: ' . $e->getMessage());
+            $output->writeln('  [SKIP] 无法读取定时执行记录，请核对数据库连接');
         }
-        $output->writeln('');
     }
 
     protected function fail(Output $output, string $message): void

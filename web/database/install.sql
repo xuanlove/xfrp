@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS `xfrp_nodes` (
   `token_refresh_hours` INT NOT NULL DEFAULT 0 COMMENT 'Dashboard Token 自动刷新间隔(小时,0=禁用)',
   `token_refreshed_at` DATETIME DEFAULT NULL COMMENT '上次 Token 自动刷新时间',
   `is_public` TINYINT NOT NULL DEFAULT 0 COMMENT '是否在公开页面展示: 0=否 1=是',
+  public_fields INTEGER NOT NULL DEFAULT 0,
   -- 时间
   `create_time` DATETIME DEFAULT NULL,
   `update_time` DATETIME DEFAULT NULL,
@@ -232,6 +233,7 @@ CREATE TABLE IF NOT EXISTS `xfrp_public_nodes` (
   -- 排序与可见性
   `sort` INT NOT NULL DEFAULT 0 COMMENT '排序(越大越靠前)',
   `is_visible` TINYINT NOT NULL DEFAULT 1 COMMENT '是否前台可见',
+  public_fields INTEGER NOT NULL DEFAULT 0,
   `create_time` DATETIME DEFAULT NULL,
   `update_time` DATETIME DEFAULT NULL,
   `delete_time` DATETIME DEFAULT NULL,
@@ -332,11 +334,17 @@ CREATE TABLE IF NOT EXISTS `xfrp_settings` (
 -- 9. 异步任务队列表（批量 AI 审核 / 通知等耗时任务）
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `xfrp_jobs`;
+CREATE TABLE IF NOT EXISTS xfrp_ops_signals (
+  signal_key VARCHAR(80) NOT NULL PRIMARY KEY,
+  value_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS `xfrp_jobs` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `queue` VARCHAR(64) NOT NULL DEFAULT 'default' COMMENT '队列名',
   `type` VARCHAR(64) NOT NULL COMMENT '任务类型: public_node_auto_audit_batch/public_node_auto_audit/notify_audit_result',
   `payload` TEXT NOT NULL COMMENT '任务参数JSON',
+  recheck_key VARCHAR(64) DEFAULT NULL,
   `status` VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT '状态: pending/processing/completed/failed',
   `attempts` INT NOT NULL DEFAULT 0 COMMENT '已尝试次数',
   `max_attempts` INT NOT NULL DEFAULT 3 COMMENT '最大尝试次数',
@@ -348,6 +356,7 @@ CREATE TABLE IF NOT EXISTS `xfrp_jobs` (
   `create_time` DATETIME DEFAULT NULL,
   `update_time` DATETIME DEFAULT NULL,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `idx_jobs_recheck` (`recheck_key`),
   KEY `idx_queue_status` (`queue`, `status`),
   KEY `idx_status_available` (`status`, `available_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='异步任务队列';

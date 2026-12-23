@@ -11,10 +11,14 @@ import {
   type PublicNodePayload,
 } from '@/api/publicNode'
 import { countryOptions, getProvincesByCountry } from '@/data/regions'
+import PublicationFields from '@/components/PublicationFields.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
 const router = useRouter()
+const existingToken = ref(false)
+const existingLogin = ref(false)
+const approved = ref(true)
 const auth = useAuthStore()
 
 const isEdit = computed(() => !!route.params.id)
@@ -33,6 +37,8 @@ const form = reactive<PublicNodePayload>({
   server_addr: '',
   server_port: 7000,
   dashboard_url: '',
+  public_fields: 0,
+  is_visible: true,
   description: '',
   is_free: true,
   bandwidth_limit: '',
@@ -146,6 +152,11 @@ async function loadNode() {
     form.server_addr = node.server_addr
     form.server_port = node.server_port
     form.dashboard_url = node.dashboard_url
+    form.public_fields = node.public_fields || 0
+    existingLogin.value = Boolean(node.dashboard_token || node.has_dashboard_token)
+    existingToken.value = node.has_token
+    form.is_visible = Boolean(node.is_visible)
+    approved.value = node.audit_status === 'approved'
     form.description = node.description
     form.is_free = node.is_free
     form.bandwidth_limit = node.bandwidth_limit
@@ -200,11 +211,11 @@ async function handleSubmit() {
   }
 }
 
-// 手动刷新 Dashboard Token（仅 XFrp 节点，新 Token 立即对外发布）
+// 手动刷新 Dashboard Token（仅 XFrp 节点，公开范围由访客权限决定）
 async function handleRefreshToken() {
   try {
     await ElMessageBox.confirm(
-      `确定要立即刷新节点 "${form.name}" 的 Dashboard Token 吗？新 Token 将立即生成并对外发布。`,
+      `确定要立即刷新节点 "${form.name}" 的 Dashboard Token 吗？新 Token 将立即生成，公开范围由访客权限决定。`,
       '刷新 Dashboard Token',
       { type: 'warning' },
     )
@@ -215,7 +226,7 @@ async function handleRefreshToken() {
   try {
     const result = await refreshPublicNodeToken(nodeId.value)
     ElMessage.success(
-      `Token 刷新成功（${result.old_token_len} → ${result.new_token_len} 位），新 Token 已对外发布`,
+      `Token 刷新成功（${result.old_token_len} → ${result.new_token_len} 位），公开范围由访客权限决定`,
     )
     await loadNode()
   } catch (e: any) {
@@ -455,7 +466,7 @@ onMounted(loadNode)
               需与 install.sh 的 --report-token 一致；AES-256-GCM 加密存储
             </span>
           </el-form-item>
-          <el-form-item label="Admin 密钥" v-if="isEdit || auth.canManageAllPublicNodes">
+          <el-form-item label="Admin 密钥" v-if="auth.canManageAllPublicNodes">
             <el-input
               v-model="form.admin_secret"
               type="password"
@@ -468,7 +479,7 @@ onMounted(loadNode)
               留空自动生成；需与 install.sh 的 --admin-token 一致。社区提交不开放此字段（由系统生成）
             </span>
           </el-form-item>
-          <el-form-item label="Dashboard Token" v-if="isEdit || auth.canManageAllPublicNodes">
+          <el-form-item label="Dashboard Token" v-if="auth.canManageAllPublicNodes">
             <el-input
               v-model="form.dashboard_token"
               placeholder="免密访问 token（留空则需用户名密码）"
@@ -481,11 +492,11 @@ onMounted(loadNode)
               </template>
             </el-input>
             <span class="form-tip">
-              Dashboard 免密访问 Token（选填，明文存储）。设置后前台通过 ?token= 免密进入面板；
+              Dashboard 免密访问 Token（选填，明文存储）。公开范围允许免密登录时，访客可直接进入面板。
               可点击「随机生成」或启用下方自动刷新
             </span>
           </el-form-item>
-          <el-form-item label="Token 自动刷新" v-if="isEdit || auth.canManageAllPublicNodes">
+          <el-form-item label="Token 自动刷新" v-if="auth.canManageAllPublicNodes">
             <el-input-number
               v-model="form.token_refresh_hours"
               :min="0"
@@ -509,10 +520,19 @@ onMounted(loadNode)
             >
               立即刷新
             </el-button>
-            <span class="form-tip">手动生成新 32 位随机 Token 并立即对外发布</span>
+            <span class="form-tip">手动生成新 32 位随机 Token，公开范围由访客权限决定</span>
           </el-form-item>
         </template>
 
+        <el-form-item v-if="auth.canManageAllPublicNodes" label="公开目录">
+          <el-switch v-model="form.is_visible" />
+          <span class="form-tip">仅审核通过的节点会出现在目录中</span>
+        </el-form-item>
+        <PublicationFields v-if="auth.canManageAllPublicNodes" v-model="form.public_fields"
+          :visible="Boolean(form.is_visible && approved)" :name="form.name" :region="form.region"
+          :description="form.description" :address="form.server_addr" :port="form.server_port"
+          :dashboard="form.dashboard_url" :has-login="Boolean(form.dashboard_token || existingLogin)"
+          :has-token="Boolean(form.token || existingToken)" />
         <el-form-item>
           <el-button type="primary" :loading="submitting" @click="handleSubmit">
             保存

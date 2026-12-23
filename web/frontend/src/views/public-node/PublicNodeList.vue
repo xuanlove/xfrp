@@ -3,13 +3,23 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Plus, Refresh, Search, CopyDocument } from '@element-plus/icons-vue'
-import { listPublicNodes, deletePublicNode } from '@/api/publicNode'
+import { listPublicNodes, deletePublicNode, checkAllPublicNodes } from '@/api/publicNode'
 import { useAuthStore } from '@/stores/auth'
 import { countryRegions } from '@/data/regions'
 import { formatBytes, formatDateTime } from '@/utils/format'
 import type { AuditStatus, PublicNode } from '@/types'
 
 const router = useRouter()
+const checking = ref(false)
+async function checkAll() {
+  if (checking.value) return
+  checking.value = true
+  try {
+    const result = await checkAllPublicNodes()
+    if (result.job_id) await router.push('/jobs?id=' + result.job_id)
+    else ElMessage.info('暂无已审核的公共节点')
+  } finally { checking.value = false }
+}
 const auth = useAuthStore()
 
 const list = ref<PublicNode[]>([])
@@ -203,6 +213,7 @@ onMounted(loadList)
     <el-card shadow="never">
       <div class="flex-between mb-16">
         <span class="card-title">公共节点列表</span>
+        <el-button v-if="auth.canManageAllPublicNodes" :loading="checking" @click="checkAll">巡检已审核节点</el-button>
         <!-- 提交/新建入口：所有登录用户均可提交（非管理员提交进入待审核） -->
         <el-button
           type="primary"
@@ -253,7 +264,7 @@ onMounted(loadList)
         </el-table-column>
         <el-table-column label="地址" min-width="160">
           <template #default="{ row }">
-            {{ row.server_addr }}:{{ row.server_port }}
+            {{ row.server_addr ? row.server_addr + ':' + row.server_port : '未公开' }}
           </template>
         </el-table-column>
         <el-table-column label="代理数" width="90">
@@ -296,6 +307,7 @@ onMounted(loadList)
               text
               type="primary"
               size="small"
+              v-if="row.server_addr"
               :icon="CopyDocument"
               @click="(e: Event) => handleCopyServer(row, e)"
             >

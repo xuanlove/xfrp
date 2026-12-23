@@ -5,6 +5,8 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   Menu as IconMenu,
   Monitor,
+  Odometer,
+  List,
   Share,
   User,
   Document,
@@ -164,6 +166,14 @@ onMounted(() => {
         <el-menu-item index="/dashboard">
           <el-icon><Monitor /></el-icon>
           <template #title>仪表盘</template>
+        </el-menu-item>
+        <el-menu-item v-if="auth.canManageNodes" index="/operations">
+          <el-icon><Odometer /></el-icon>
+          <template #title>运行状态</template>
+        </el-menu-item>
+        <el-menu-item v-if="auth.canManageNodes" index="/jobs">
+          <el-icon><List /></el-icon>
+          <template #title>任务中心</template>
         </el-menu-item>
         <el-menu-item index="/nodes">
           <el-icon><IconMenu /></el-icon>

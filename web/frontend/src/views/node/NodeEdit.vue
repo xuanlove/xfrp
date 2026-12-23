@@ -4,12 +4,15 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import { createNode, getNode, updateNode, type NodePayload } from '@/api/node'
+import PublicationFields from '@/components/PublicationFields.vue'
 import { useAuthStore } from '@/stores/auth'
 import { countryOptions, getProvincesByCountry } from '@/data/regions'
 import type { NodeTag } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
+const existingToken = ref(false)
+const existingLogin = ref(false)
 const auth = useAuthStore()
 
 // 是否编辑模式
@@ -42,6 +45,7 @@ const form = reactive<NodePayload>({
   is_free: false,
   bandwidth_limit: '',
   dashboard_url: '',
+  public_fields: 0,
   dashboard_token: '',
   is_public: false,
 })
@@ -173,6 +177,9 @@ async function loadNode() {
     form.is_free = node.is_free
     form.bandwidth_limit = node.bandwidth_limit
     form.dashboard_url = node.dashboard_url
+    form.public_fields = node.public_fields || 0
+    existingLogin.value = Boolean(node.dashboard_token || node.has_dashboard_token)
+    existingToken.value = Boolean(node.has_auth_token)
     // dashboard_token 明文仅写权限角色回显；viewer 收到空值时留空（后端空串=不修改）
     form.dashboard_token = node.dashboard_token || ''
     form.token_refresh_hours = node.token_refresh_hours ?? 0
@@ -445,7 +452,7 @@ onMounted(loadNode)
             </template>
           </el-input>
           <span class="form-tip">
-            Dashboard 免密访问 Token（选填，明文存储）。设置后前台通过 ?token= 免密进入面板；
+            Dashboard 免密访问 Token（选填，明文存储）。公开范围允许免密登录时，访客可直接进入面板。
             可点击「随机生成」或启用下方自动刷新
           </span>
         </el-form-item>
@@ -472,6 +479,11 @@ onMounted(loadNode)
             关闭则仅后台可见（不影响 frpc 连接）
           </span>
         </el-form-item>
+        <PublicationFields v-model="form.public_fields"
+          :visible="Boolean(form.is_public)" :name="form.name" :region="form.region"
+          :description="form.description" :address="form.server_addr" :port="form.server_port"
+          :dashboard="form.dashboard_url" :has-login="Boolean(form.dashboard_token || existingLogin)"
+          :has-token="!isEdit || existingToken" />
         <el-form-item>
           <el-button type="primary" :loading="submitting" @click="handleSubmit">
             保存

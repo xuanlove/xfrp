@@ -223,6 +223,9 @@ final class ConfigDeployment
 
     public static function confirm(Node|PublicNode $node, int $appliedVersion, int $persistedVersion = 0, int $rejectedVersion = 0): void
     {
+        if ($node instanceof Node) {
+            Operations::record('versions:' . $node->id, ['saved' => $persistedVersion, 'applied' => $appliedVersion]);
+        }
         // Older reporters only send the applied revision.
         $version = max($appliedVersion, $persistedVersion);
         $history = $node instanceof PublicNode ? PublicNodeConfig::class : NodeConfig::class;

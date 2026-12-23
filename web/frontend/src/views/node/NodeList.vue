@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 节点列表
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Plus, Refresh, Search, CopyDocument, Monitor } from '@element-plus/icons-vue'
 import { listNodes, deleteNode, checkNode, checkAllNodes, getUptimeSummary } from '@/api/node'
@@ -23,6 +23,9 @@ const loading = ref(false)
 // 可用率映射（node_id -> 24h 可用率百分比）
 const uptimeMap = ref<Record<number, number | null>>({})
 const checkingAll = ref(false)
+const recentJob = ref<number>()
+let timer: number | undefined
+onUnmounted(() => window.clearInterval(timer))
 
 // 筛选参数
 const query = reactive({
@@ -182,9 +185,10 @@ async function handleCheckAll() {
       checkingAll.value = false
       return
     }
+    recentJob.value = enq.job_id
     ElMessage.success(`巡检任务已提交（${enq.total_nodes} 个节点），后台执行中`)
     // 轮询任务，完成后刷新列表
-    const timer = window.setInterval(async () => {
+    timer = window.setInterval(async () => {
       try {
         const job = await getJob(enq.job_id!)
         if (job.status === 'completed' || job.status === 'failed') {
@@ -315,10 +319,14 @@ onMounted(loadList)
             v-if="auth.canManageNodes"
             :icon="Monitor"
             :loading="checkingAll"
+            :disabled="checkingAll"
             class="mr-8"
             @click="handleCheckAll"
           >
             巡检全部
+          </el-button>
+          <el-button v-if="recentJob" text type="primary" @click="router.push('/jobs?id=' + recentJob)">
+            跟踪任务 #{{ recentJob }}
           </el-button>
           <el-button
             v-if="auth.canManageNodes"
