@@ -53,7 +53,7 @@ func TestQuickRejectsUnsafeConfigurations(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Auth.Token = "new"
-	for _, input := range []string{"# {{ .Envs.API }}", "auth.method='oidc'", "auth.tokenSource.file.path='source'", "auth={token='old'}", "serverPort=bad", "unknownField=true"} {
+	for _, input := range []string{"# {{ .Envs.API }}", "auth.token='[PROTECTED]'", "auth.method='oidc'", "auth.tokenSource.file.path='source'", "auth={token='old'}", "serverPort=bad", "unknownField=true"} {
 		if _, _, err := patchQuick([]byte(input), &c.ClientCommonConfig); err == nil {
 			t.Errorf("accepted %q", input)
 		}

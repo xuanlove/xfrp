@@ -29,6 +29,9 @@ func parseQuick(data []byte) (*v1.ClientConfig, error) {
 	if c.Auth.Method != "token" || c.Auth.TokenSource != nil || !reflect.DeepEqual(c.Auth.OIDC, v1.AuthOIDCClientConfig{}) {
 		return nil, errors.New("动态凭据或 OIDC 配置只支持试连")
 	}
+	if configmgmt.MaskedToken(c.Auth.Token) {
+		return nil, errors.New("原文件的凭据为掩码，不能自动保存或恢复")
+	}
 	return &c, nil
 }
 

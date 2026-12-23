@@ -89,7 +89,9 @@ def exercise(site, driver, legacy):
         schema_file = site / "database" / schema
         new_sql = schema_file.read_bytes()
         if legacy:
-            old_sql = Path(sys.argv[2]) / schema
+            previous = Path(sys.argv[2])
+            shutil.copyfile(previous / "public/install.php", site / "public/install.php")
+            old_sql = previous / "database" / schema
             assert b"public_fields" not in old_sql.read_bytes()
             shutil.copyfile(old_sql, schema_file)
         with serve():
@@ -166,6 +168,10 @@ def exercise(site, driver, legacy):
 def main():
     archive, = Path(sys.argv[1]).glob("xfrp-web-*.zip")
     assert Path(str(archive) + ".sha256").read_text().split()[0] == digest(archive)
+    for tool in ("node", "npm", "composer"):
+        assert not shutil.which(tool), f"unexpected build tool in deployment environment: {tool}"
+    print("Clean deployment:", subprocess.check_output(["php", "-r", "echo PHP_VERSION;"]).decode(),
+          "without node, npm or composer", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         bins = work / "tools"

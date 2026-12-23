@@ -15,21 +15,19 @@
 package http
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/fatedier/frp/client/configmgmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/fatedier/frp/client/configmgmt"
+	"github.com/fatedier/frp/client/http/model"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	httppkg "github.com/fatedier/frp/pkg/util/http"
 	"github.com/fatedier/frp/pkg/util/jsonx"
-
-	"github.com/fatedier/frp/client/http/model"
 )
 
 // xfrpAPIResponse is the envelope returned by the XFrp management backend's
@@ -53,6 +51,7 @@ type xfrpFrpcConfigData struct {
 // configuration for a specific node, returning it to the caller without
 // applying it. Use ApplyQuickConfig to apply the fetched configuration.
 func (c *Controller) FetchQuickConfig(ctx *httppkg.Context) (any, error) {
+	ctx.Resp.Header().Set("Cache-Control", "no-store")
 	body, err := ctx.Body()
 	if err != nil {
 		return nil, httppkg.NewError(http.StatusBadRequest, fmt.Sprintf("read request body error: %v", err))
@@ -81,7 +80,7 @@ func (c *Controller) FetchQuickConfig(ctx *httppkg.Context) (any, error) {
 		fetchURL += "&include_token=true"
 	}
 
-	httpReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fetchURL, nil)
+	httpReq, err := http.NewRequestWithContext(ctx.Req.Context(), http.MethodGet, fetchURL, nil)
 	if err != nil {
 		return nil, httppkg.NewError(http.StatusBadRequest, fmt.Sprintf("build request error: %v", err))
 	}
@@ -89,7 +88,11 @@ func (c *Controller) FetchQuickConfig(ctx *httppkg.Context) (any, error) {
 		httpReq.Header.Set("X-Node-Token", req.NodeToken)
 	}
 
-	httpClient := &http.Client{Timeout: 15 * time.Second}
+	httpClient := &http.Client{
+		Timeout: 15 * time.Second,
+		// Never forward X-Node-Token to a redirected endpoint.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	resp, err := httpClient.Do(httpReq)
 	if err != nil {
 		return nil, httppkg.NewError(http.StatusBadGateway, fmt.Sprintf("fetch config from XFrp backend error: %v", err))
@@ -105,7 +108,7 @@ func (c *Controller) FetchQuickConfig(ctx *httppkg.Context) (any, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, httppkg.NewError(http.StatusBadGateway,
-			fmt.Sprintf("XFrp backend returned HTTP %d: %s", resp.StatusCode, string(respBody)))
+			fmt.Sprintf("XFrp backend returned HTTP %d", resp.StatusCode))
 	}
 
 	var apiResp xfrpAPIResponse
@@ -210,6 +213,7 @@ func quickProfile(current *v1.ClientCommonConfig, fields map[string]any) (*v1.Cl
 }
 
 func (c *Controller) ApplyQuickConfig(ctx *httppkg.Context) (any, error) {
+	ctx.Resp.Header().Set("Cache-Control", "no-store")
 	body, err := ctx.Body()
 	var req model.QuickConfigApplyRequest
 	if err != nil || json.Unmarshal(body, &req) != nil {
@@ -227,16 +231,21 @@ func (c *Controller) ApplyQuickConfig(ctx *httppkg.Context) (any, error) {
 	return model.QuickConfigApplyResp{Applied: true, State: state}, nil
 }
 
-func (c *Controller) QuickState(_ *httppkg.Context) (any, error) {
+func (c *Controller) QuickState(ctx *httppkg.Context) (any, error) {
+	ctx.Resp.Header().Set("Cache-Control", "no-store")
 	return c.manager.QuickConfigState(), nil
 }
+
 func (c *Controller) SaveQuickConfig(ctx *httppkg.Context) (any, error) {
 	return c.confirmQuick(ctx, false)
 }
+
 func (c *Controller) RestoreQuickConfig(ctx *httppkg.Context) (any, error) {
 	return c.confirmQuick(ctx, true)
 }
+
 func (c *Controller) confirmQuick(ctx *httppkg.Context, restore bool) (any, error) {
+	ctx.Resp.Header().Set("Cache-Control", "no-store")
 	body, err := ctx.Body()
 	var req struct {
 		ID string `json:"id"`

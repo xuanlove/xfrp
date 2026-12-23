@@ -124,11 +124,13 @@ func (m *serviceConfigManager) quickState() configmgmt.QuickState {
 	if len(s.Changes) > 0 {
 		s.Disk = "different"
 	}
+	if info.Mode().Perm()&0222 == 0 {
+		s.Reason = "配置文件只读，无法保存或恢复"
+		return s
+	}
 	if _, id, ok := quickBackup(path, data); ok {
 		s.Backup = path + ".quick.bak"
-		if info.Mode().Perm()&0222 != 0 {
-			s.Restore = id
-		}
+		s.Restore = id
 	}
 	if t := m.trial; t != nil && t.common == current {
 		switch {

@@ -1,8 +1,9 @@
 package http
 
 import (
-	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"testing"
+
+	v1 "github.com/fatedier/frp/pkg/config/v1"
 )
 
 func TestQuickProfileSeparatesCredentials(t *testing.T) {

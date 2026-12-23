@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // XFrp 一键配置页面
-// 从 XFrp 管理后台拉取节点 common 段配置，预览后一键合并到当前 frpc
+// 仅试连连接参数，用户单独确认后再写入配置文件
 import { reactive, ref, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Check, Refresh } from '@element-plus/icons-vue'
@@ -70,7 +70,15 @@ async function refresh() {
   }
 }
 onMounted(refresh)
-watch(form, () => { fetchedConfig.value = null })
+watch(form, () => {
+  fetchedConfig.value = null
+  localCA.value = ''
+  tlsServerName.value = ''
+})
+function refreshStatus() {
+  notice.value = ''
+  return refresh()
+}
 async function persist(restore: boolean) {
   const current = state.value
   const id = restore ? current?.restore : current?.trial
@@ -131,7 +139,7 @@ async function handleFetch() {
   }
 }
 
-// 应用配置（仅合并 common 段）
+// 仅试连，不写入文件
 async function handleApply() {
   if (!applyConfig.value) {
     ElMessage.warning('请先拉取配置')
@@ -200,7 +208,7 @@ function handleReset() {
     <el-card shadow="never" class="form-card quick-status">
       <template #header>
         <div class="preview-header"><span>连接与保存状态</span>
-          <el-button link :disabled="locked" @click="refresh">刷新状态</el-button>
+          <el-button link :disabled="locked" @click="refreshStatus">刷新状态</el-button>
         </div>
       </template>
       <el-alert v-if="notice" :title="notice" :type="failed ? 'error' : 'success'" :closable="false" />

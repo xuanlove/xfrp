@@ -79,6 +79,7 @@ webServer.password = "fixture-web"
             resp = exc
         with resp:
             assert resp.status == expected, (action, resp.status, resp.read()[:180])
+            assert resp.headers.get("Cache-Control") == "no-store"
             return json.load(resp)
 
     def attempt(port=b, token="fixture-B", expected=200):
@@ -88,29 +89,38 @@ webServer.password = "fixture-web"
             "webServer": {"port": 1, "password": "ignored"},
         }}, expected)
 
-    def relay():
-        with urllib.request.urlopen(f"http://127.0.0.1:{remote}/", timeout=2) as resp:
+    # Two servers on one host need separate proxy listeners, as on two machines.
+    # This also checks the relay on the intended node, never a lingering old session.
+    listeners = {a: "127.0.0.1", b: "127.0.0.2"}
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def relay(port):
+        with direct.open(f"http://{listeners[port]}:{remote}/", timeout=2) as resp:
             return resp.read() == b"xfrpc-phase-two"
 
     def verify(port):
         eventually(lambda: (s := call())["connected"] and s["port"] == port, "client login")
-        eventually(relay, "TLS relay")
+        eventually(lambda: relay(port), f"TLS relay via {listeners[port]}")
 
     with contextlib.ExitStack() as stack:
         server = stack.enter_context(http.server.HTTPServer(("127.0.0.1", local), Origin))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         stack.callback(server.shutdown)
+        nodes = {}
         for name, port in (("A", a), ("B", b)):
             path = work / f"{name}.toml"
             path.write_text(f"""
 bindAddr = "127.0.0.1"
 bindPort = {port}
+proxyBindAddr = "{listeners[port]}"
 auth.token = "fixture-{name}"
 transport.tls.force = true
 transport.tls.certFile = {json.dumps(cert.as_posix())}
 transport.tls.keyFile = {json.dumps(key.as_posix())}
 """, encoding="utf8")
             node = stack.enter_context(process(work / f"{name}.log", [frps, "-c", str(path)], work))
+
+            nodes[name] = node
 
             def ready():
                 if node.poll() is not None:
@@ -143,6 +153,14 @@ transport.tls.keyFile = {json.dumps(key.as_posix())}
         with start(2):
             verify(a)
             trial = attempt()["state"]["trial"]
+            cfg.chmod(0o400)
+            try:
+                blocked = call()
+                assert blocked["reason"] and not blocked.get("trial")
+                call("save", {"id": trial}, 500)
+                assert cfg.read_bytes() == original
+            finally:
+                cfg.chmod(0o600)
             edited = original + b"\n# concurrent edit\n"
             cfg.write_bytes(edited)
             call("save", {"id": trial}, 409)
@@ -181,6 +199,15 @@ transport.tls.keyFile = {json.dumps(key.as_posix())}
         with start(6):
             verify(a)
             print("Restart retained B, restoration recovered A byte-for-byte and TLS relay passed")
+            trial = attempt()["state"]["trial"]
+            verify(b)
+            nodes["B"].terminate()
+            nodes["B"].wait(timeout=8)
+            eventually(lambda: not call()["connected"], "trial connection lost")
+            assert not call().get("trial")
+            call("save", {"id": trial}, 409)
+            assert cfg.read_bytes() == original
+            print("Loss of B after trial blocked persistence and preserved A")
 
 
 if __name__ == "__main__":
