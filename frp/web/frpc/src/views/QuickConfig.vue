@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // XFrp 一键配置页面
-// 从 XFrp 管理后台拉取节点 common 段配置，预览后一键合并到当前 frpc
-import { reactive, ref, computed } from 'vue'
+// 仅试连连接参数，用户单独确认后再写入配置文件
+import { reactive, ref, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Check, Refresh } from '@element-plus/icons-vue'
 import {
   fetchQuickConfig,
   applyQuickConfig,
+  getQuickState,
+  confirmQuick,
+  type QuickState,
   type QuickConfigFetchResp,
 } from '../api/frpc'
 
@@ -33,13 +36,79 @@ const applyConfig = computed(() => {
   return { ...config, transport: { ...config.transport, tls } }
 })
 
-const configPreview = computed(() => JSON.stringify(applyConfig.value ?? {}, null, 2))
-
-// 预览的 TOML 文本
-const tomlPreview = computed(() => {
-  if (!fetchedConfig.value) return ''
-  return fetchedConfig.value.content
+const state = ref<QuickState>()
+const busy = ref(false)
+const notice = ref('')
+const failed = ref(false)
+const locked = computed(() => fetching.value || applying.value || busy.value)
+const preview = computed(() => {
+  const config = applyConfig.value
+  if (!config) return ''
+  const tls = config.transport?.tls
+  return JSON.stringify({
+    serverAddr: config.serverAddr,
+    serverPort: config.serverPort,
+    auth: { method: config.auth?.method, token: config.auth?.token ? '已隐藏' : '未提供' },
+    transport: { protocol: config.transport?.protocol, tcpMux: config.transport?.tcpMux,
+      tls: { enable: tls?.enable, serverName: tls?.serverName, trustedCaFile: tls?.trustedCaFile } },
+  }, null, 2)
 })
+const changes = computed(() => {
+  const fields = new Set(fetchedConfig.value?.changes || [])
+  if (localCA.value.trim()) fields.add('transport.tls.trustedCaFile')
+  if (tlsServerName.value.trim()) fields.add('transport.tls.serverName')
+  return [...fields].join('、')
+})
+let revision = 0
+async function refresh() {
+  const id = ++revision
+  try {
+    const value = await getQuickState()
+    if (revision === id) state.value = value
+  } catch {
+    if (revision === id) state.value = undefined
+  }
+}
+onMounted(refresh)
+watch(form, () => {
+  fetchedConfig.value = null
+  localCA.value = ''
+  tlsServerName.value = ''
+})
+function refreshStatus() {
+  notice.value = ''
+  return refresh()
+}
+async function persist(restore: boolean) {
+  const current = state.value
+  const id = restore ? current?.restore : current?.trial
+  if (!current || !id || locked.value) return
+  busy.value = true
+  try {
+    await ElMessageBox.confirm(
+      restore
+        ? `将用备份恢复 ${current.file}，重启客户端后生效。当前连接保持不变。`
+        : `将 ${current.address}:${current.port} 保存至 ${current.file}，更新 ${current.changes?.join('、')}。仅保留上一次备份。`,
+      restore ? '恢复上次备份' : '保存试连配置',
+      { type: 'warning', confirmButtonText: restore ? '确认恢复' : '确认保存', cancelButtonText: '取消' },
+    )
+  } catch {
+    busy.value = false
+    return
+  }
+  ++revision
+  try {
+    state.value = await confirmQuick(id, restore)
+    failed.value = false
+    notice.value = restore ? '已恢复原文件。当前连接不变，重启后使用原配置。' : '保存成功，重启后继续使用此节点。'
+  } catch (e: any) {
+    failed.value = true
+    notice.value = (e.message || '操作失败') + '。当前连接不变，重启前请核对磁盘配置。'
+    await refresh()
+  } finally {
+    busy.value = false
+  }
+}
 
 // 拉取配置
 async function handleFetch() {
@@ -70,7 +139,7 @@ async function handleFetch() {
   }
 }
 
-// 应用配置（仅合并 common 段）
+// 仅试连，不写入文件
 async function handleApply() {
   if (!applyConfig.value) {
     ElMessage.warning('请先拉取配置')
@@ -79,7 +148,7 @@ async function handleApply() {
 
   try {
     await ElMessageBox.confirm(
-      '将合并 common 段配置到当前 frpc，保留现有的 proxies 和 visitors。确认继续？',
+      '仅本次连接。试连成功后切换到目标节点，保留现有代理和访问者。未保存时，重启会读取原文件。',
       '一键配置确认',
       { type: 'warning' },
     )
@@ -88,18 +157,25 @@ async function handleApply() {
   }
 
   applying.value = true
+  ++revision
   try {
     const resp = await applyQuickConfig({
       config_json: applyConfig.value,
     })
     if (resp.applied) {
+      state.value = resp.state
+      failed.value = false
+      notice.value = '试连成功，未修改本地配置文件。'
       ElMessage.success('已连接到目标节点。新配置仅在当前进程内生效。')
       fetchedConfig.value = null
     } else {
       ElMessage.warning('配置应用完成，但存在警告')
     }
   } catch (e: any) {
-    ElMessage.error(e.message || '应用配置失败')
+    failed.value = true
+    notice.value = e.message || '试连失败'
+    await refresh()
+    ElMessage.error(notice.value)
   } finally {
     applying.value = false
   }
@@ -124,17 +200,38 @@ function handleReset() {
       <div>
         <h1 class="page-title">XFrp 一键配置</h1>
         <p class="page-subtitle">
-          从 XFrp 管理后台拉取节点配置，一键合并 common 段到当前 frpc
+          先试连，再决定是否保留。管理面板、代理和访问者配置保持不变。
         </p>
       </div>
     </div>
 
+    <el-card shadow="never" class="form-card quick-status">
+      <template #header>
+        <div class="preview-header"><span>连接与保存状态</span>
+          <el-button link :disabled="locked" @click="refreshStatus">刷新状态</el-button>
+        </div>
+      </template>
+      <el-alert v-if="notice" :title="notice" :type="failed ? 'error' : 'success'" :closable="false" />
+      <template v-if="state">
+        <p>当前连接　<el-tag :type="state.connected ? 'success' : 'warning'">{{ state.connected ? '已连接' : '未连接' }}</el-tag>　{{ state.address }}:{{ state.port }}</p>
+        <p>重启配置　{{ state.disk === 'saved' ? '连接参数与磁盘一致' : state.disk === 'different' ? '与当前连接不同，重启后读取磁盘配置' : '无法确认，请核对启动配置' }}</p>
+        <p v-if="state.file">目标文件　<code>{{ state.file }}</code></p>
+        <p v-if="state.changes?.length">与磁盘不同的字段　{{ state.changes.join('、') }}</p>
+        <p v-if="state.backup">上次备份　<code>{{ state.backup }}</code></p>
+        <el-alert v-if="state.reason" :title="state.reason" type="warning" :closable="false" />
+        <div class="persist-actions">
+          <el-button type="primary" :disabled="!state.trial || locked" @click="persist(false)">保存，重启后继续使用</el-button>
+          <el-button v-if="state.restore" :disabled="locked" @click="persist(true)">恢复上次备份</el-button>
+        </div>
+      </template>
+      <p v-else>尚未获取状态，请刷新后重试。</p>
+    </el-card>
     <!-- 输入表单 -->
     <el-card shadow="never" class="form-card">
       <template #header>
         <span>节点信息</span>
       </template>
-      <el-form :model="form" label-width="200px" style="max-width: 640px">
+      <el-form :disabled="locked" :model="form" label-width="200px" style="max-width: 640px">
         <el-form-item label="XFrp 管理 API 地址" required>
           <el-input
             v-model="form.api_base_url"
@@ -189,7 +286,7 @@ function handleReset() {
         </div>
       </template>
 
-      <el-form label-width="160px">
+      <el-form :disabled="locked" label-width="160px">
         <el-form-item label="私有 CA 文件">
           <el-input v-model="localCA" placeholder="frpc 所在机器上的 CA PEM 路径" />
         </el-form-item>
@@ -198,29 +295,24 @@ function handleReset() {
         </el-form-item>
       </el-form>
 
-      <el-tabs>
-        <el-tab-pane label="JSON">
-          <pre class="config-preview">{{ configPreview }}</pre>
-        </el-tab-pane>
-        <el-tab-pane label="节点下发的 TOML">
-          <pre class="config-preview">{{ tomlPreview }}</pre>
-        </el-tab-pane>
-      </el-tabs>
+      <p>目标节点　{{ applyConfig?.serverAddr }}:{{ applyConfig?.serverPort }}　TLS {{ applyConfig?.transport?.tls?.enable ? '已启用' : '请核对' }}</p>
+      <p>预计变更　{{ changes || '未发现差异或凭据不完整' }}</p>
+      <pre class="config-preview">{{ preview }}</pre>
 
       <div class="apply-section">
         <el-alert
-          title="合并策略：仅合并 common 段"
+          title="仅本次连接"
           type="info"
           :closable="false"
           show-icon
         >
-          应用后，frpc 的 serverAddr/serverPort/auth/transport 等 common 段字段
-          将被替换为节点配置，现有的 proxies 和 visitors 配置将被保留。
+          试连不会改写配置。保存前请核对目标节点和变更字段。
         </el-alert>
         <el-button
           type="success"
           :icon="Check"
           :loading="applying"
+          :disabled="locked"
           size="large"
           @click="handleApply"
         >
@@ -242,6 +334,16 @@ function handleReset() {
   margin-bottom: $spacing-xl;
 }
 
+.quick-status {
+  overflow-wrap: anywhere;
+}
+.persist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-sm;
+  margin-top: $spacing-md;
+  .el-button { margin: 0; }
+}
 .form-card {
   margin-bottom: $spacing-xl;
 }

@@ -36,7 +36,7 @@ XFrp 基于 [frp](https://github.com/fatedier/frp) **二次开发**，保留原�
 - Prometheus `/metrics` 端点（可选）
 
 ### frpc 客户端（Go 扩展）
-- 一键配置拉取 / 应用（`POST /api/config/fetch` + `POST /api/config/apply`）
+- 一键配置支持临时试连、确认保存和恢复上一次备份（见下文）。
 - 仅替换 `common` 段，**保留用户自定义 proxies / visitors**
 - token 保护（默认返回 `[PROTECTED]`）
 
@@ -73,6 +73,8 @@ XFrp 基于 [frp](https://github.com/fatedier/frp) **二次开发**，保留原�
 ## 二、快速开始
 
 ### 1. 部署 Web 管理平台
+
+**预构建安装包**　从新版本发布页获取 `xfrp-web-版本.zip` 和同名 `.sha256`。按 [安装与回退指南](web/deploy/INSTALL.md) 检查摘要并解压到新目录，进入 `xfrp-web` 后直接使用安装向导，无需在部署主机运行 npm 或 Composer。打包使用 PHP 8.2 及以上版本。包内 `manifest.json` 记录版本、提交与依赖，`SHA256SUMS` 用于核对文件。开发者可从干净提交执行 `python3 web/deploy/build_web.py --output web-release`，需安装 Git、Python 3.10+、Composer 和 Node.js 22。下列源码安装方式仍可使用。
 
 #### 方式 A：Web 安装向导（推荐）
 
@@ -424,6 +426,15 @@ ThinkPHP 8 多应用（admin + api + common）
 远程管理接口需要 HTTPS、BasicAuth 和签名。签名输入依次为 `xfrp-admin-v2`、HTTP 方法、请求路径及查询字符串、Unix 秒级时间戳、一次性 nonce 和正文 SHA-256 十六进制摘要，使用换行连接。以 `adminAPI.nodeToken` 计算 HMAC-SHA256，通过 `X-Signature` 发送十六进制结果。同时发送 `X-Admin-Token`、`X-Timestamp` 和 `X-Nonce`。PHP 管理端与 frps 需同时升级以使用新签名格式。
 
 ### frps 透传 / frpc 一键配置
+
+**先试连，再保存**　从 frpc 面板拉取后核对服务地址、端口、TLS、CA 路径及变更字段。首次点“一键应用配置”只在当前进程试连。切换节点需明确提供目标凭据，不能复用掩码。登录失败保留原连接。试连成功后用实际代理收发确认业务可用，再点“保存，重启后继续使用”。没有保存时，重启仍读取原文件。
+
+保存仅适用于可读写、可无损编辑的普通本地 TOML。模板、符号链接、动态认证、仅命令行启动、其他格式和无法保真的结构只提供试连。保存前检查文件版本，外部编辑导致冲突时应先核对文件、重新试连。仅修改连接参数，保留本地管理面板、代理、访问者、includes 与 Store。跨节点清除旧客户端证书、私钥、CA 和服务器名，按需重新指定信任信息。备份与配置含凭据，请限制目录权限。
+
+**恢复**　每次保存覆盖同目录唯一的 `.quick.bak` 备份，保留上一版 TOML。点“恢复上次备份”仅恢复磁盘，重启后回到原节点。若客户端无法启动，停服并保留故障现场后，可将该备份复制为原配置，核对权限后重启。备份首行为校验注释。
+
+面板认证接口包括 `POST /api/config/fetch`、`POST /api/config/apply` 和 `GET /api/config/quick`。保存使用 `POST /api/config/save`，请求体中的 `id` 为成功试连后返回的 `state.trial`。恢复使用 `POST /api/config/restore`，传入当前 `restore` 标识。保存与恢复均不接受客户端指定的文件路径或配置正文。
+
 
 - 透传：`/api/v2/system/info`、`/api/v2/system/prune`、`/api/v2/clients`、`/api/v2/clients/:key`、`/api/v2/proxies`、`/api/v2/proxies/:name`、`/api/v2/proxies/:name/traffic`
 - frpc：`POST /api/config/fetch`、`POST /api/config/apply`

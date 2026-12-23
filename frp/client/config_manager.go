@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/fatedier/frp/client/configmgmt"
@@ -18,7 +19,9 @@ import (
 )
 
 type serviceConfigManager struct {
-	svr *Service
+	svr    *Service
+	fileMu sync.Mutex
+	trial  *quickTrial
 }
 
 func newServiceConfigManager(svr *Service) configmgmt.ConfigManager {
@@ -26,6 +29,8 @@ func newServiceConfigManager(svr *Service) configmgmt.ConfigManager {
 }
 
 func (m *serviceConfigManager) ReloadFromFile(strict bool) error {
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
 	if m.svr.configFilePath == "" {
 		return fmt.Errorf("%w: frpc has no config file path", configmgmt.ErrInvalidArgument)
 	}
@@ -51,6 +56,7 @@ func (m *serviceConfigManager) ReloadFromFile(strict bool) error {
 		return fmt.Errorf("%w: %v", configmgmt.ErrApplyConfig, err)
 	}
 
+	m.trial = nil
 	log.Infof("success reload conf")
 	return nil
 }
@@ -68,6 +74,8 @@ func (m *serviceConfigManager) ReadConfigFile() (string, error) {
 }
 
 func (m *serviceConfigManager) WriteConfigFile(content []byte) error {
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
 	if len(content) == 0 {
 		return fmt.Errorf("%w: body can't be empty", configmgmt.ErrInvalidArgument)
 	}
@@ -77,6 +85,7 @@ func (m *serviceConfigManager) WriteConfigFile(content []byte) error {
 	if err := util.AtomicWriteFile(m.svr.configFilePath, content, 0o600); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
+	m.trial = nil
 	return nil
 }
 
@@ -366,9 +375,9 @@ func (m *serviceConfigManager) GetCommonConfig() *v1.ClientCommonConfig {
 	return m.svr.common
 }
 
-// ApplyCommonConfig connects to the requested server before replacing the
+// applyCommonConfig connects to the requested server before replacing the
 // running session. Proxy and visitor definitions stay in their original sources.
-func (m *serviceConfigManager) ApplyCommonConfig(common *v1.ClientCommonConfig) error {
+func (m *serviceConfigManager) applyCommonConfig(expected, common *v1.ClientCommonConfig) error {
 	if common == nil {
 		return fmt.Errorf("%w: common config is nil", configmgmt.ErrInvalidArgument)
 	}
@@ -383,6 +392,9 @@ func (m *serviceConfigManager) ApplyCommonConfig(common *v1.ClientCommonConfig) 
 	}
 
 	oldCommon := svr.getCommon()
+	if oldCommon != expected {
+		return configmgmt.ErrConflict
+	}
 	sameServer := oldCommon.ServerAddr == common.ServerAddr && oldCommon.ServerPort == common.ServerPort
 	if common.Auth.Token == "[PROTECTED]" {
 		if !sameServer {

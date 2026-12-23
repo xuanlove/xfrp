@@ -41,6 +41,9 @@ func (svr *Service) registerRouteHandlers(helper *httppkg.RouterRegisterHelper) 
 	// XFrp quick-config: fetch node config from XFrp backend and apply common section only.
 	subRouter.HandleFunc("/api/config/fetch", httppkg.MakeHTTPHandlerFunc(apiController.FetchQuickConfig)).Methods(http.MethodPost)
 	subRouter.HandleFunc("/api/config/apply", httppkg.MakeHTTPHandlerFunc(apiController.ApplyQuickConfig)).Methods(http.MethodPost)
+	subRouter.HandleFunc("/api/config/quick", httppkg.MakeHTTPHandlerFunc(apiController.QuickState)).Methods(http.MethodGet)
+	subRouter.HandleFunc("/api/config/save", httppkg.MakeHTTPHandlerFunc(apiController.SaveQuickConfig)).Methods(http.MethodPost)
+	subRouter.HandleFunc("/api/config/restore", httppkg.MakeHTTPHandlerFunc(apiController.RestoreQuickConfig)).Methods(http.MethodPost)
 	subRouter.HandleFunc("/api/proxy/{name}/config", httppkg.MakeHTTPHandlerFunc(apiController.GetProxyConfig)).Methods(http.MethodGet)
 	subRouter.HandleFunc("/api/visitor/{name}/config", httppkg.MakeHTTPHandlerFunc(apiController.GetVisitorConfig)).Methods(http.MethodGet)
 

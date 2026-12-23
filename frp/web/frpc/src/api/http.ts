@@ -19,11 +19,12 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(url, { ...defaultOptions, ...options })
 
   if (!response.ok) {
-    throw new HTTPError(
-      response.status,
-      response.statusText,
-      `HTTP ${response.status}`,
-    )
+    let message = `HTTP ${response.status}`
+    if (/^\/api\/config\/(save|restore|apply)$/.test(url)) {
+      const detail = await response.json().catch(() => null)
+      if (typeof detail?.msg === 'string') message = detail.msg
+    }
+    throw new HTTPError(response.status, response.statusText, message)
   }
 
   // Handle empty response (e.g. 204 No Content)

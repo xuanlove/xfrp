@@ -152,7 +152,11 @@ func (c *Controller) buildProxyStatusResp(status *proxy.WorkingStatus) model.Pro
 	if status.Err == "" {
 		psr.RemoteAddr = status.RemoteAddr
 		if slices.Contains([]string{"tcp", "udp"}, status.Type) {
-			psr.RemoteAddr = c.serverAddr + psr.RemoteAddr
+			addr := c.serverAddr
+			if common := c.manager.GetCommonConfig(); common != nil {
+				addr = common.ServerAddr
+			}
+			psr.RemoteAddr = addr + psr.RemoteAddr
 		}
 	}
 
