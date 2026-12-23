@@ -2,8 +2,8 @@
 
 XFrp 基于 [frp](https://github.com/fatedier/frp) **二次开发**，保留原版全部内网穿透能力，并围绕「运维集中化」和「社区化场景」扩展了完整的管理能力：远程配置下发与回滚、心跳监控、节点一键安装、公共节点目录与社区审核、多角色 RBAC、2FA、异步任务队列、AI 审核、邮件 / Webhook 通知。
 
-- **XFrp 版本**　[v0.71.0](https://github.com/xuanlove/xfrp/releases/tag/v0.71.0)。提供 17 个平台与架构组合的客户端和服务端包，以及预构建的 Web 安装包。升级前请阅读[安装与回退指南](web/deploy/INSTALL.md)。
-- **frp 上游基线**：0.70.1
+- **XFrp 已发布版本**　[v0.71.0](https://github.com/xuanlove/xfrp/releases/tag/v0.71.0)。提供 17 个平台与架构组合的客户端和服务端包，以及预构建的 Web 安装包。升级前请阅读[安装与回退指南](web/deploy/INSTALL.md)。
+- **当前源码的 frp 内核**　[v0.72.1](https://github.com/fatedier/frp/releases/tag/v0.72.1)（[e5b06c7](https://github.com/fatedier/frp/commit/e5b06c767f624883bfde83313ff244100d73630b)），要求 Go 1.26.0 或更高版本。已发布的 XFrp v0.71.0 包仍使用旧内核。
 - **默认端口**：7000（frp bind）/ 7500（Dashboard）/ 8080（vhost HTTP）/ Web 后端按部署
 
 ---
@@ -21,6 +21,14 @@ XFrp 基于 [frp](https://github.com/fatedier/frp) **二次开发**，保留原�
 ---
 
 ## 一、核心特性
+
+### frp v0.72.1 内核升级
+
+- 同步上游 v0.70.1 至 v0.72.1 的传输、端口分配、连接释放和配置更新。双端协商成功时 UDP 和 SUDP 可使用二进制编码，旧客户端继续使用兼容格式。
+- frpc 默认校验服务端证书。配置了 `trustedCaFile` 时默认只信任指定 CA，设置 `transport.tls.useSystemCa = true` 后同时使用系统 CA。该选项与跳过验证互斥。
+- frpc 和 frps 可通过独立的 `metricsServer.port` 提供监控接口。默认关闭，开启时默认监听回环地址。监控认证与管理面板独立，端口和凭据变更需重启。
+- 源码内核升级不替换历史发行包。安装页默认使用已有 XFrp 正式包。要使用自编译的新版，请先在下载镜像中提供对应的 XFrp 包和校验文件，再向安装脚本传入 `--version 0.72.1`。上游原版二进制不包含 XFrp 管理扩展。
+
 
 ### frps 服务端（Go 扩展）
 - 远程配置管理 API（BasicAuth + AdminToken + HMAC-SHA256 + 时间戳四因子）
@@ -262,10 +270,10 @@ make -f Makefile.cross-compiles
 
 # 打包发布包（自研工具解决 Windows tar 无法设置 0755 的问题）
 go build -o tools/xfrp-pack/xfrp-pack.exe tools/xfrp-pack/main.go
-tools/xfrp-pack/xfrp-pack.exe -version 0.71.0 -in release -out release/packages
+tools/xfrp-pack/xfrp-pack.exe -version 0.72.1 -in release -out release/packages
 ```
 
-发布包结构：`frp_0.71.0_<platform>/{frps,frpc,frps.toml,frpc.toml,LICENSE}`，二进制 `0755`、配置 `0644`；Linux/Darwin/FreeBSD/OpenBSD/Android → `tar.gz`，Windows → `zip`。
+发布包结构：`frp_0.72.1_<platform>/{frps,frpc,frps.toml,frpc.toml,LICENSE}`，二进制 `0755`、配置 `0644`；Linux/Darwin/FreeBSD/OpenBSD/Android → `tar.gz`，Windows → `zip`。
 
 > **必须在 `frp` 目录下运行** `xfrp-pack.exe` —— 它会从当前目录读取 `conf/frps.toml` / `conf/frpc.toml` / `LICENSE`。
 

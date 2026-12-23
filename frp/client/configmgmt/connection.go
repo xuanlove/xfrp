@@ -20,6 +20,7 @@ func ConnectionFields(c *v1.ClientCommonConfig) map[string]any {
 		"serverAddr": c.ServerAddr, "serverPort": c.ServerPort,
 		"auth.method": string(c.Auth.Method), "auth.token": c.Auth.Token,
 		"transport.protocol": t.Protocol, "transport.tcpMux": *t.TCPMux,
+		"transport.tls.useSystemCa":        t.TLS.UseSystemCa,
 		"transport.tls.insecureSkipVerify": t.TLS.InsecureSkipVerify, "transport.tls.enable": *t.TLS.Enable, "transport.tls.trustedCaFile": t.TLS.TrustedCaFile,
 		"transport.tls.serverName": t.TLS.ServerName, "transport.tls.certFile": t.TLS.CertFile,
 		"transport.tls.keyFile": t.TLS.KeyFile,

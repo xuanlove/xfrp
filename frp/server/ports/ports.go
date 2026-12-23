@@ -113,6 +113,7 @@ func (pm *Manager) Acquire(name string, port int) (realPort int, err error) {
 	// check reserved ports first
 	if port == 0 {
 		if ctx, ok := pm.reservedPorts[name]; ok {
+			// Another proxy may have acquired this port without binding it yet.
 			if _, free := pm.freePorts[ctx.Port]; free && pm.isPortAvailable(ctx.Port) {
 				realPort = ctx.Port
 				pm.markPortAcquiredLocked(name, realPort, portCtx)

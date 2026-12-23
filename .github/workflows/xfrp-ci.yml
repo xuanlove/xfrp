@@ -29,7 +29,7 @@ jobs:
         with:
           go-version-file: frp/go.mod
           cache-dependency-path: frp/go.sum
-      - run: go test -tags noweb ./assets/... ./client/... ./server/... ./pkg/... ./cmd/...
+      - run: go test -tags noweb ./assets/... ./client/... ./server/... ./pkg/... ./cmd/... ./test/e2e/pkg/port
       - if: runner.os == 'Linux'
         run: go test -race -tags noweb ./server/... ./client/...
 
@@ -62,6 +62,7 @@ jobs:
       - run: node --experimental-strip-types --test web/frontend/tests/*.test.mjs
       - run: npm --prefix web/frontend run build:all
       - run: npm --prefix frp/web ci
+      - run: npm --prefix frp/web run test:unit
       - run: npm --prefix frp/web run build --workspaces --if-present
       - run: make -C frp build
       - run: bash -n web/public/install.sh

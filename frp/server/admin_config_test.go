@@ -194,6 +194,7 @@ func TestProtectedKeySetsCoverMaskedFields(t *testing.T) {
 		"adminAPI.nodeToken",
 		"xfrpReport.nodeToken",
 		"webServer.password",
+		"metricsServer.password",
 	}
 	for _, f := range maskedFields {
 		if !protectedMaskKeys[f] {

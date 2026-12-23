@@ -24,7 +24,7 @@ type target struct {
 }
 
 func main() {
-	version := flag.String("version", "0.71.0", "frp 版本号")
+	version := flag.String("version", "0.72.1", "frp 版本号")
 	inDir := flag.String("in", "bin/dist", "二进制所在目录（按 suffix 分子目录）")
 	outDir := flag.String("out", "release/packages", "输出目录")
 	confDir := flag.String("conf", "conf", "配置文件目录")

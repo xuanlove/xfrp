@@ -45,6 +45,12 @@ func (v *ConfigValidator) ValidateServerConfig(c *v1.ServerConfig) (Warning, err
 	if err := validateWebServerConfig(&c.WebServer); err != nil {
 		errs = AppendError(errs, err)
 	}
+	if err := validateMetricsServerConfig(&c.MetricsServer, &c.WebServer); err != nil {
+		errs = AppendError(errs, err)
+	}
+	if c.Transport.TLS.UseSystemCa {
+		errs = AppendError(errs, fmt.Errorf("transport.tls.useSystemCa is only supported in frpc transport.tls"))
+	}
 
 	if warning, err := validateAdminAPIConfig(c); err != nil {
 		errs = AppendError(errs, err)
@@ -58,6 +64,9 @@ func (v *ConfigValidator) ValidateServerConfig(c *v1.ServerConfig) (Warning, err
 	errs = AppendError(errs, ValidatePort(c.VhostHTTPPort, "vhostHTTPPort"))
 	errs = AppendError(errs, ValidatePort(c.VhostHTTPSPort, "vhostHTTPSPort"))
 	errs = AppendError(errs, ValidatePort(c.TCPMuxHTTPConnectPort, "tcpMuxHTTPConnectPort"))
+	if c.Transport.MaxPoolCount < 0 {
+		errs = AppendError(errs, fmt.Errorf("invalid transport.maxPoolCount, must be non-negative"))
+	}
 	errs = AppendError(errs, validateListenerConflicts(c))
 
 	for _, ports := range c.AllowPorts {
@@ -86,6 +95,7 @@ func validateListenerConflicts(c *v1.ServerConfig) error {
 		{"kcpBindPort", "udp", c.BindAddr, c.KCPBindPort},
 		{"quicBindPort", "udp", c.BindAddr, c.QUICBindPort},
 		{"webServer.port", "tcp", c.WebServer.Addr, c.WebServer.Port},
+		{"metricsServer.port", "tcp", c.MetricsServer.Addr, c.MetricsServer.Port},
 		{"tcpMuxHTTPConnectPort", "tcp", c.ProxyBindAddr, c.TCPMuxHTTPConnectPort},
 		{"sshTunnelGateway.bindPort", "tcp", c.BindAddr, c.SSHTunnelGateway.BindPort},
 	}
@@ -100,6 +110,10 @@ func validateListenerConflicts(c *v1.ServerConfig) error {
 	var errs error
 	for i, binding := range bindings {
 		for _, other := range bindings[:i] {
+			// Web and metrics address sharing is checked by validateMetricsServerConfig.
+			if binding.name == "metricsServer.port" && other.name == "webServer.port" {
+				continue
+			}
 			if binding.port > 0 && binding.port == other.port && binding.network == other.network &&
 				listenAddressesOverlap(binding.address, other.address) {
 				errs = AppendError(errs, fmt.Errorf("%s and %s use the same %s listener port %d",

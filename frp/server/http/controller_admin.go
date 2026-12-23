@@ -211,5 +211,6 @@ func maskConfig(m map[string]any) {
 	mask("adminAPI", "nodeToken")
 	mask("xfrpReport", "nodeToken")
 	mask("webServer", "password")
+	mask("metricsServer", "password")
 	mask("webServer", "token")
 }

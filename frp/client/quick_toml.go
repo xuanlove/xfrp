@@ -159,6 +159,7 @@ func patchQuick(data []byte, target *v1.ClientCommonConfig) ([]byte, []string, e
 	after, err := parseQuick(out.Bytes())
 	if err != nil || len(configmgmt.ChangedFields(&after.ClientCommonConfig, target)) != 0 ||
 		!reflect.DeepEqual(before.Proxies, after.Proxies) || !reflect.DeepEqual(before.Visitors, after.Visitors) ||
+		!reflect.DeepEqual(before.MetricsServer, after.MetricsServer) ||
 		!reflect.DeepEqual(before.WebServer, after.WebServer) || !reflect.DeepEqual(before.Store, after.Store) ||
 		!reflect.DeepEqual(before.IncludeConfigFiles, after.IncludeConfigFiles) {
 		return nil, nil, errUnsafeTOML
