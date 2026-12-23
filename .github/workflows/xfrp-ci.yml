@@ -67,6 +67,8 @@ jobs:
       - run: bash -n web/public/install.sh
       - run: python3 web/tests/xfrp_smoke.py
       - run: python3 web/tests/quick_config_smoke.py
+      - name: Verify staged rollouts with five relays on SQLite
+        run: python3 -u web/tests/rollout_smoke.py
       - run: make -C frp e2e
         env:
           CONCURRENCY: '4'
@@ -112,7 +114,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
-          extensions: curl, mbstring, openssl, pdo_mysql, zlib
+          extensions: curl, mbstring, openssl, pdo_mysql, pdo_sqlite, sqlite3, zlib
           coverage: none
           tools: composer:v2
       - name: Install MySQL client if needed
@@ -124,6 +126,21 @@ jobs:
       - run: composer install --no-interaction --prefer-dist
         working-directory: web
       - run: python3 web/tests/mysql_smoke.py
+        env:
+          XFRP_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          XFRP_TEST_MYSQL_PASSWORD: xfrp-ci-fixture
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: frp/go.mod
+          cache-dependency-path: frp/go.sum
+      - name: Build local TLS test relays
+        working-directory: frp
+        run: |
+          go build -mod=readonly -tags 'frps,noweb' -o bin/frps ./cmd/frps
+          go build -mod=readonly -tags 'frpc,noweb' -o bin/frpc ./cmd/frpc
+      - name: Verify staged rollouts with five relays on MySQL 8.4
+        run: python3 -u web/tests/rollout_smoke.py
         env:
           XFRP_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
           XFRP_TEST_MYSQL_PASSWORD: xfrp-ci-fixture

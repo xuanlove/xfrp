@@ -537,6 +537,28 @@ class XfrpInstall extends Command
             signal_key VARCHAR(80) NOT NULL PRIMARY KEY, value_json TEXT NOT NULL
         )");
 
+        $rolloutId = $driver === 'sqlite' ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY';
+        $pdo->exec("CREATE TABLE IF NOT EXISTS {$prefix}rollout_groups (
+          id {$rolloutId},
+          name VARCHAR(80) NOT NULL UNIQUE,
+          node_ids TEXT NOT NULL
+        )");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS {$prefix}rollouts (
+          id {$rolloutId},
+          title VARCHAR(100) NOT NULL,
+          author VARCHAR(100) NOT NULL,
+          created_at VARCHAR(20) NOT NULL,
+          state VARCHAR(24) NOT NULL,
+          revision INTEGER NOT NULL,
+          context_json TEXT NOT NULL
+        )");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS {$prefix}rollout_nodes (
+          plan_id BIGINT NOT NULL,
+          node_id BIGINT NOT NULL,
+          record_json LONGTEXT NOT NULL,
+          PRIMARY KEY (plan_id, node_id)
+        )");
+
         // ---- xfrp_public_node_configs 表迁移（公共节点配置历史，旧库缺失时自动创建） ----
         $pncTable = $prefix . 'public_node_configs';
         try {
@@ -715,7 +737,7 @@ class XfrpInstall extends Command
      */
     private function verifyResult(\PDO $pdo, Output $output): void
     {
-        $tables = ['xfrp_users', 'xfrp_nodes', 'xfrp_node_stats', 'xfrp_node_configs', 'xfrp_public_nodes', 'xfrp_public_node_configs', 'xfrp_audit_logs', 'xfrp_invite_codes', 'xfrp_settings', 'xfrp_jobs', 'xfrp_node_stats_daily', 'xfrp_ops_signals'];
+        $tables = ['xfrp_users', 'xfrp_nodes', 'xfrp_node_stats', 'xfrp_node_configs', 'xfrp_public_nodes', 'xfrp_public_node_configs', 'xfrp_audit_logs', 'xfrp_invite_codes', 'xfrp_settings', 'xfrp_jobs', 'xfrp_node_stats_daily', 'xfrp_ops_signals', 'xfrp_rollouts', 'xfrp_rollout_groups', 'xfrp_rollout_nodes'];
 
         $output->info('');
         $output->info('表结构验证：');

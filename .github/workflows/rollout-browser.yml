@@ -1,0 +1,54 @@
+name: Staged rollout browser acceptance
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - 'frp/server/**'
+      - '.github/workflows/rollout-browser.yml'
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: frp/go.mod
+          cache-dependency-path: frp/go.sum
+      - name: Build local TLS test relays
+        working-directory: frp
+        run: |
+          go build -mod=readonly -tags 'frps,noweb' -o bin/frps ./cmd/frps
+          go build -mod=readonly -tags 'frpc,noweb' -o bin/frpc ./cmd/frpc
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: curl, fileinfo, gd, mbstring, openssl, pdo_sqlite, sqlite3, zlib
+          coverage: none
+          tools: composer:v2
+      - run: composer install --no-interaction --prefer-dist
+        working-directory: web
+      - run: npm --prefix web/frontend ci
+      - run: npm --prefix web/frontend run build
+      - run: python -m pip install playwright
+      - run: python -m playwright install --with-deps ${{ matrix.engine }}
+      - name: Check role restrictions, pilot failure, continuation and rollback
+        env:
+          QA_ENGINE: ${{ matrix.engine }}
+        run: python -u web/tests/rollout_browser.py
