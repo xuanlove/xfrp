@@ -201,7 +201,9 @@ transport.tls.keyFile = {json.dumps(key.as_posix())}
             print("Restart retained B, restoration recovered A byte-for-byte and TLS relay passed")
             trial = attempt()["state"]["trial"]
             verify(b)
-            nodes["B"].terminate()
+            # Simulate an abrupt outage of our private test child. A graceful
+            # frps shutdown may intentionally keep established connections alive.
+            nodes["B"].kill()
             nodes["B"].wait(timeout=8)
             eventually(lambda: not call()["connected"], "trial connection lost")
             assert not call().get("trial")
