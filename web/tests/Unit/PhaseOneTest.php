@@ -5,7 +5,7 @@ namespace Tests\Unit;
 
 use app\admin\controller\Job as Jobs;
 use app\api\controller\{PublicNode as DirectoryApi, FrpcConfig};
-use app\command\{XfrpInstall, XfrpNodeMonitor};
+use app\command\{XfrpInstall, XfrpKeyRotate, XfrpNodeMonitor};
 use app\common\model\Job;
 use app\common\service\{Encryptor, JobService, JobView, Operations, PublicFields};
 use PHPUnit\Framework\TestCase;
@@ -141,6 +141,43 @@ final class PhaseOneTest extends TestCase
         self::assertSame(403, $this->controller(Jobs::class, 'operator', $id)->read()->getCode());
         self::assertSame(403, $this->controller(Jobs::class, 'viewer')->index()->getCode());
         self::assertSame(0, $this->controller(Jobs::class, 'operator')->index()->getData()['data']['total']);
+    }
+
+    public function testKeyRotationPreservesDashboardLoginsAndReencryptsConnectionTokens(): void
+    {
+        $base = ['name' => 'rotation', 'server_addr' => 'fixture.invalid', 'server_port' => 7099];
+        $cipher = Encryptor::instance()->encrypt('connection-secret');
+        $managed = Db::name('nodes')->insertGetId($base + [
+            'api_base_url' => '', 'api_password_encrypted' => '', 'node_token_encrypted' => $cipher,
+            'dashboard_token' => 'managed-login',
+        ]);
+        $public = Db::name('public_nodes')->insertGetId($base + [
+            'token' => $cipher, 'dashboard_token' => 'public-login',
+            'delete_time' => '2026-01-01 00:00:00',
+        ]);
+        $command = new class extends XfrpKeyRotate {
+            protected function rootPath(): string
+            {
+                return runtime_path();
+            }
+        };
+        $env = runtime_path() . '.env';
+        $newKey = bin2hex(random_bytes(32));
+        file_put_contents($env, 'ENCRYPT_KEY = ' . \think\facade\Env::get('ENCRYPT_KEY') . "\n");
+        try {
+            self::assertSame(0, $command->run(new Input(['--yes', '--key=' . $newKey]), new Output('buffer')));
+            self::assertStringContainsString('ENCRYPT_KEY = ' . $newKey, file_get_contents($env));
+            $node = Db::name('nodes')->where('id', $managed)->find();
+            $entry = Db::name('public_nodes')->where('id', $public)->find();
+            self::assertSame('managed-login', $node['dashboard_token']);
+            self::assertSame('public-login', $entry['dashboard_token']);
+            foreach ([$node['node_token_encrypted'], $entry['token']] as $rotated) {
+                self::assertNotSame($cipher, $rotated);
+                self::assertSame('connection-secret', Encryptor::decryptWith($rotated, $newKey));
+            }
+        } finally {
+            unlink($env);
+        }
     }
 
     public function testDirectoryEnforcesEachFieldAndAnonymousConfiguration(): void

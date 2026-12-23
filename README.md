@@ -208,7 +208,7 @@ nohup php think xfrp:queue-work > runtime/queue.log 2>&1 &
 | `php think xfrp:doctor` | 环境自检：PHP 扩展 / 密钥 / DB / Redis / 多实例文件状态警告 / 运行目录实际读写 / Worker 心跳 / 调度记录 |
 | `php think xfrp:cleanup` | 数据保留清理：统计明细先聚合到日表再删除（保留可用率历史）、清理已结束任务与审计日志；支持 `--dry-run` |
 | `php think xfrp:backup` | 数据库备份：SQLite 用 `VACUUM INTO`（在线一致性）、MySQL 用 `mysqldump --single-transaction`；支持 `--keep=N` |
-| `php think xfrp:key-rotate` | ENCRYPT_KEY 轮换：全量重加密敏感字段 + 三阶段原子更新 .env（先预写 legacy → 重加密 → 切换主密钥，任一阶段崩溃数据仍可解密且可重跑恢复）；旧密钥降级为 `ENCRYPT_KEY_LEGACY` 兜底；支持 `--dry-run`；非交互环境（CI/计划任务）需显式 `--yes` |
+| `php think xfrp:key-rotate` | 轮换 `ENCRYPT_KEY`，先预写兼容密钥，再重加密所有加密字段（含公共节点连接 Token），最后切换主密钥。中断后可重跑，旧密钥保留在 `ENCRYPT_KEY_LEGACY`。支持 `--dry-run`，非交互环境需显式 `--yes`。两类节点的 `dashboard_token` 均按明文存储，由 Dashboard 令牌刷新功能独立管理。轮换存储密钥不会撤销已发出的访问凭据。 |
 
 **数据保留设置**（系统设置，`xfrp:cleanup` 读取，`0`=永久保留）：`cleanup_stats_retention_days`（默认 7）/ `cleanup_jobs_retention_days`（默认 7）/ `cleanup_audit_retention_days`（默认 90）。超过保留期的节点统计明细会按「节点+日」聚合到 `xfrp_node_stats_daily`（记录检测次数/健康次数/延迟累加），可用率查询自动合并日聚合数据，30 天可用率不会因明细清理而失真。
 

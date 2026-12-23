@@ -35,8 +35,8 @@ use think\facade\Env;
  * legacy 回退解开并再次重加密；.env 的 legacy 列表始终覆盖全部在用密钥。
  *
  * 覆盖字段：
- *      - xfrp_nodes:            api_password_encrypted / node_token_encrypted / admin_secret_encrypted / dashboard_token
- *      - xfrp_public_nodes:     api_password / node_token / admin_secret / dashboard_token
+ *      - xfrp_nodes:            api_password_encrypted / node_token_encrypted / admin_secret_encrypted
+ *      - xfrp_public_nodes:     token / api_password / node_token / admin_secret
  *      - xfrp_users:            totp_secret
  *      - xfrp_settings:         ai_api_key / smtp_password
  */
@@ -48,8 +48,9 @@ class XfrpKeyRotate extends Command
      *   - keyvalue 模式：xfrp_settings 表，keys 为设置键，加密值在 value 列
      */
     protected const TARGETS = [
-        ['table' => 'nodes',        'type' => 'columns',  'fields' => ['api_password_encrypted', 'node_token_encrypted', 'admin_secret_encrypted', 'dashboard_token']],
-        ['table' => 'public_nodes', 'type' => 'columns',  'fields' => ['api_password', 'node_token', 'admin_secret', 'dashboard_token']],
+        // 两张表的 dashboard_token 均由 TokenRefreshService 直接写入，独立于 ENCRYPT_KEY。
+        ['table' => 'nodes',        'type' => 'columns',  'fields' => ['api_password_encrypted', 'node_token_encrypted', 'admin_secret_encrypted']],
+        ['table' => 'public_nodes', 'type' => 'columns',  'fields' => ['token', 'api_password', 'node_token', 'admin_secret']],
         ['table' => 'users',        'type' => 'columns',  'fields' => ['totp_secret']],
         ['table' => 'settings',     'type' => 'keyvalue', 'keys'   => ['ai_api_key', 'smtp_password']],
     ];
