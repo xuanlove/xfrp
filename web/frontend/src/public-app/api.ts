@@ -7,7 +7,24 @@
 import type { ApiResp, PageResp } from '../types'
 
 // 前台公共节点类型（完整公布连接信息）
+interface ProbeWindow {
+  samples: number
+  passed: number
+  expected: number
+  covered: number
+  reachability: number | null
+  coverage: number
+}
+export interface DirectoryQuality {
+  state: 'disabled' | 'new' | 'stale' | 'sparse' | 'checking' | 'offline' | 'unstable' | 'recent'
+  interval_minutes: number
+  last_check_at: string | null
+  day: ProbeWindow
+  week: ProbeWindow
+}
+
 export interface PublicNodeItem {
+  quality: DirectoryQuality
   id: number
   name: string
   tag: 'official' | 'public'
@@ -42,7 +59,7 @@ export interface PublicNodeListQuery {
   keyword?: string
   tag?: 'official' | 'public'
   region?: string
-  status?: 'online' | 'offline'
+  status?: 'online' | 'offline' | 'recent'
 }
 
 // 自营节点（后台节点管理中标记公开显示的节点）

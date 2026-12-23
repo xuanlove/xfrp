@@ -23,6 +23,8 @@ class PublicNode extends Model
 
     // 字段类型转换
     protected $type = [
+        'review_seq' => 'integer',
+        'review_pending' => 'integer',
         'public_fields' => 'integer',
         'server_port'   => 'integer',
         'is_free'       => 'integer',

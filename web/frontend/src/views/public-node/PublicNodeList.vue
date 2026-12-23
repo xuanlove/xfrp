@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 公共节点列表
 import { onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Plus, Refresh, Search, CopyDocument } from '@element-plus/icons-vue'
 import { listPublicNodes, deletePublicNode, checkAllPublicNodes } from '@/api/publicNode'
 import { useAuthStore } from '@/stores/auth'
@@ -10,6 +10,7 @@ import { formatBytes, formatDateTime } from '@/utils/format'
 import type { AuditStatus, PublicNode } from '@/types'
 
 const router = useRouter()
+const mine = ref(useRoute().query.mine === '1')
 const checking = ref(false)
 async function checkAll() {
   if (checking.value) return
@@ -77,6 +78,7 @@ async function loadList() {
   loading.value = true
   try {
     const params: any = { page: query.page, pageSize: query.pageSize }
+    if (mine.value) params.mine = 1
     if (query.keyword) params.keyword = query.keyword
     if (query.tag) params.tag = query.tag
     if (query.audit_status) params.audit_status = query.audit_status
@@ -213,6 +215,7 @@ onMounted(loadList)
     <el-card shadow="never">
       <div class="flex-between mb-16">
         <span class="card-title">公共节点列表</span>
+        <el-checkbox v-model="mine" @change="handleSearch">只看我的提交</el-checkbox>
         <el-button v-if="auth.canManageAllPublicNodes" :loading="checking" @click="checkAll">巡检已审核节点</el-button>
         <!-- 提交/新建入口：所有登录用户均可提交（非管理员提交进入待审核） -->
         <el-button
@@ -227,6 +230,7 @@ onMounted(loadList)
         <el-table-column label="名称" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ row.name }}</span>
+            <el-tag type="warning" size="small" v-if="row.review_pending">第 {{ row.review_seq }} 版待审</el-tag>
             <el-tag
               v-if="auth.user && row.submitter_id === auth.user.id"
               type="success"
@@ -327,9 +331,9 @@ onMounted(loadList)
               text
               type="primary"
               size="small"
-              @click="router.push(`/public-nodes/${row.id}/edit`)"
+              @click="router.push('/public-nodes/' + row.id + (auth.canManageAllPublicNodes ? '/edit' : ''))"
             >
-              编辑
+              {{ auth.canManageAllPublicNodes ? '编辑' : '修订记录' }}
             </el-button>
             <el-button
               v-if="auth.canManagePublicNode(row.submitter_id)"

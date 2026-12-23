@@ -93,6 +93,9 @@ class XfrpCleanup extends Command
             ? sprintf('  审计日志: %s %d 行', $dryRun ? '待删除' : '已删除', $audit)
             : '  审计日志: 保留期未启用，跳过');
 
+        [$probes, $attempts] = $service->cleanupDirectory($auditDays, $dryRun);
+        $output->info(sprintf('  %s公共巡检样本 %d 行，通知记录 %d 行', $dryRun ? '待删除' : '已删除', $probes, $attempts));
+
         // 4) 孤儿日聚合（节点已删除）
         $orphan = $service->cleanupOrphanDaily($dryRun);
         $output->info(sprintf('  孤儿日聚合: %s %d 行', $dryRun ? '待删除' : '已删除', $orphan));

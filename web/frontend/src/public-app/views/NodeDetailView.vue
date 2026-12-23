@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import QualityPanel from '../QualityPanel.vue'
 // 节点详情页
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -85,7 +86,7 @@ onMounted(loadNode)
             <el-tag :type="tagType(node.tag)" effect="dark" size="large">
               {{ tagLabel(node.tag) }}
             </el-tag>
-            <el-tag :type="statusType(node.status)" size="large">
+            <el-tag v-if="!['disabled','new','stale'].includes(node.quality?.state)" :type="statusType(node.status)" size="large">
               {{ statusLabel(node.status) }}
             </el-tag>
             <el-tag v-if="node.is_free" type="success" effect="plain" size="large">免费</el-tag>
@@ -95,6 +96,7 @@ onMounted(loadNode)
 
         <el-divider />
 
+        <QualityPanel :quality="node.quality" detail />
         <!-- 基本信息 -->
         <el-descriptions :column="2" border>
           <el-descriptions-item label="节点类型">
@@ -131,7 +133,7 @@ onMounted(loadNode)
             {{ node.country || '-' }}
           </el-descriptions-item>
           <el-descriptions-item label="状态">
-            <el-tag :type="statusType(node.status)" size="small">{{ statusLabel(node.status) }}</el-tag>
+            <el-tag v-if="!['disabled','new','stale'].includes(node.quality?.state)" :type="statusType(node.status)" size="small">{{ statusLabel(node.status) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="代理数">
             <el-icon><DataLine /></el-icon>

@@ -4,8 +4,6 @@ declare(strict_types=1);
 namespace app\common\service;
 
 use app\common\model\PublicNode as PublicNodeModel;
-use app\common\job\NotifyAuditResult;
-use think\facade\Db;
 
 /**
  * 公共节点自动审核服务
@@ -34,7 +32,8 @@ class AutoAuditService
         $strategy = (new SettingService())->getAiStrategy();
 
         try {
-            $result = $service->audit($node);
+            $result = $service->audit(PublicReview::candidate($node));
+            PublicReview::advice($node, $result);
         } catch (\Throwable $e) {
             $item['status'] = 'failed';
             $item['error']  = $e->getMessage();
@@ -60,24 +59,11 @@ class AutoAuditService
         $remark    = (string) ($result['ai']['reason'] ?? ($action === 'approve' ? 'AI 自动审核通过' : 'AI 自动审核拒绝'));
         $newStatus = $action === 'approve' ? 'approved' : 'rejected';
 
-        $jobId = Db::transaction(function () use ($node, $newStatus, $remark, $operatorId): ?int {
-            $updated = PublicNodeModel::where('id', $node->id)->where('audit_status', 'pending')->update([
-                'audit_status' => $newStatus,
-                'audit_remark' => $remark,
-                'audited_by' => $operatorId,
-                'audited_at' => date('Y-m-d H:i:s'),
-                'is_visible' => $newStatus === 'approved' ? 1 : 0,
-            ]);
-            if ($updated !== 1) {
-                return null;
-            }
-            return JobService::push(NotifyAuditResult::type(), [
-                'node_id' => (int) $node->id,
-                'result' => $newStatus,
-                'remark' => $remark,
-            ]);
-        });
-        if ($jobId === null) {
+        try {
+            $event = PublicReview::decide($node, (int) $node->review_seq, $newStatus,
+                mb_substr($remark, 0, 255), $operatorId, 'AI / ' . $operatorName);
+        } catch (\DomainException $e) {
+            $item['error'] = $e->getMessage();
             return $item;
         }
 
@@ -91,7 +77,7 @@ class AutoAuditService
                 'frp_type'   => $node->frp_type ?? 'frp',
                 'action'     => $action,
                 'new_status' => $newStatus,
-                'notification_job_id' => $jobId,
+                'event_id' => $event,
             ],
         ]);
 
@@ -108,7 +94,8 @@ class AutoAuditService
      */
     public function auditAllPending(?int $operatorId = null, string $operatorName = 'system', ?callable $onProgress = null): array
     {
-        $nodes = PublicNodeModel::where('audit_status', 'pending')->order('id', 'asc')->select();
+        $nodes = PublicNodeModel::where(fn($q) => $q->where('audit_status','pending')->whereOr('review_pending',1))
+            ->order('id', 'asc')->select();
 
         $summary = [
             'total'    => count($nodes),

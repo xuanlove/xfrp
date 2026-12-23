@@ -187,6 +187,8 @@ CREATE TABLE xfrp_public_nodes (
   vhost_https_port INTEGER NOT NULL DEFAULT 0,
   sort INTEGER NOT NULL DEFAULT 0,
   is_visible INTEGER NOT NULL DEFAULT 1,
+  review_seq INTEGER NOT NULL DEFAULT 0,
+  review_pending INTEGER NOT NULL DEFAULT 0,
   public_fields INTEGER NOT NULL DEFAULT 0,
   create_time TEXT DEFAULT NULL,
   update_time TEXT DEFAULT NULL,
@@ -217,6 +219,48 @@ CREATE INDEX idx_public_node_configs_version ON xfrp_public_node_configs(node_id
 
 -- 5.1 异步任务队列表
 DROP TABLE IF EXISTS xfrp_jobs;
+CREATE TABLE IF NOT EXISTS xfrp_public_probes (
+  node_id BIGINT NOT NULL,
+  checked_at BIGINT NOT NULL,
+  sample_id CHAR(16) NOT NULL,
+  reachable INTEGER NOT NULL,
+  PRIMARY KEY (node_id, checked_at, sample_id)
+);
+
+CREATE TABLE IF NOT EXISTS xfrp_public_revisions (
+  node_id BIGINT NOT NULL,
+  revision INTEGER NOT NULL,
+  before_json TEXT NOT NULL,
+  after_json TEXT NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  submitted_by BIGINT,
+  submitted_at VARCHAR(20) NOT NULL,
+  ai_json TEXT,
+  reviewer VARCHAR(100),
+  decided_at VARCHAR(20),
+  remark TEXT,
+  PRIMARY KEY (node_id, revision)
+);
+
+CREATE TABLE IF NOT EXISTS xfrp_notification_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id CHAR(32) NOT NULL,
+  event_type VARCHAR(40) NOT NULL,
+  node_id BIGINT NOT NULL,
+  channel VARCHAR(16) NOT NULL,
+  attempt_no INTEGER NOT NULL,
+  destination CHAR(64) NOT NULL,
+  payload_json TEXT NOT NULL,
+  state VARCHAR(20) NOT NULL,
+  detail VARCHAR(160) NOT NULL,
+  created_at VARCHAR(20) NOT NULL,
+  started_at BIGINT,
+  finished_at VARCHAR(20),
+  operator_name VARCHAR(100) NOT NULL,
+  job_id BIGINT,
+  UNIQUE (event_id, channel, attempt_no)
+);
+
 CREATE TABLE IF NOT EXISTS xfrp_rollout_groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name VARCHAR(80) NOT NULL UNIQUE,

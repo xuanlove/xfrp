@@ -40,6 +40,11 @@ final class JobView
         if (!empty($raw['message'])) {
             $result['message'] = '自动功能未开启或没有可执行的目标，请核对设置';
         }
+        if ($job->type === 'notification_delivery' && isset($raw['delivery'])) {
+            $result['delivery'] = $raw['delivery'];
+            $result['event_id'] = $raw['event_id'] ?? null;
+            $result['channel'] = $raw['channel'] ?? null;
+        }
         if ($job->type === 'notify_audit_result') {
             $state = $raw['delivery'] ?? '';
             $result['delivery'] = match (true) {

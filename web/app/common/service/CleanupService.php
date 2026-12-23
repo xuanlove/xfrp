@@ -136,6 +136,15 @@ class CleanupService
         return $this->deleteByTime('jobs', 'finished_at', $boundary, $dryRun, "status IN ('completed','failed')");
     }
 
+    public function cleanupDirectory(int $keepDays, bool $dryRun = false): array
+    {
+        $q = Db::name('public_probes')->where('checked_at', '<=', time() - 7 * 86400);
+        $probes = (int) ($dryRun ? $q->count() : $q->delete());
+        $attempts = $keepDays > 0 ? $this->deleteByTime('notification_attempts', 'created_at',
+            date('Y-m-d H:i:s', time() - $keepDays * 86400), $dryRun, "state <> 'queued'") : 0;
+        return [$probes, $attempts];
+    }
+
     /**
      * 清理审计日志
      * @param int  $keepDays 保留天数（0 = 不清理）

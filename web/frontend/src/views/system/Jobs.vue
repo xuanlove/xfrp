@@ -10,7 +10,7 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const labels: Record<string, string> = {
-  rollout_step: '分批变更步骤',
+  rollout_step: '分批变更步骤', notification_delivery: '通知投递',
   node_health_check_batch: '自营节点巡检', node_recheck: '自营单节点复查',
   public_node_health_check_batch: '公共节点巡检', public_node_recheck: '公共单节点复查',
   public_node_auto_audit_batch: '批量 AI 审核', public_node_auto_audit: '单节点 AI 审核',

@@ -4,7 +4,8 @@ declare(strict_types=1);
 namespace app\admin\controller;
 
 use app\BaseController;
-use app\common\job\NotifyAuditResult;
+use app\common\service\PublicReview;
+use app\common\service\PublicNodeEndpoint;
 use app\common\model\PublicNode as PublicNodeModel;
 use app\common\service\AiAuditService;
 use app\common\service\AuditLogger;
@@ -48,6 +49,16 @@ class PublicNode extends BaseController
                 ->order('id', 'desc');
         }
 
+        if (!$isAdmin) {
+            $query->where(function ($q) use ($uid) {
+                $q->where('submitter_id', $uid)->whereOr(function ($published) {
+                    $published->where('audit_status', 'approved')->where('is_visible', 1);
+                });
+            });
+        }
+        if ((int) $this->request->get('mine', 0) === 1) {
+            $query->where('submitter_id', $currentUser->id);
+        }
         $keyword = (string) $this->request->get('keyword', '');
         if ($keyword !== '') {
             $query->where($isAdmin ? 'name|server_addr|region' : 'name|region', 'like', '%' . $keyword . '%');
@@ -60,7 +71,18 @@ class PublicNode extends BaseController
 
         $auditStatus = (string) $this->request->get('audit_status', '');
         if ($auditStatus !== '') {
-            $query->where('audit_status', $auditStatus);
+            if ($auditStatus === 'pending') {
+                $query->where(function ($q) use ($isAdmin, $currentUser) {
+                    $q->where('audit_status', 'pending')->whereOr(function ($p) use ($isAdmin, $currentUser) {
+                        $p->where('review_pending', 1);
+                        if (!$isAdmin) {
+                            $p->where('submitter_id', $currentUser->id);
+                        }
+                    });
+                });
+            } else {
+                $query->where('audit_status', $auditStatus);
+            }
         }
 
         $status = (string) $this->request->get('status', '');
@@ -193,8 +215,15 @@ class PublicNode extends BaseController
             $data['submitter_ip']   = (string) $this->request->ip();
         }
 
-        $node = new PublicNodeModel();
-        $node->save($data);
+        try {
+            PublicNodeEndpoint::validateHost((string) $data['server_addr']);
+        } catch (\DomainException $e) {
+            return error($e->getMessage(), 400);
+        }
+        if (!$isAdmin) {
+            $data['submitter_email'] = (string) $currentUser->email;
+        }
+        $node = PublicReview::create($data);
 
         AuditLogger::log('public_node', 'create', [
             'user_id'     => $currentUser->id,
@@ -234,6 +263,9 @@ class PublicNode extends BaseController
         }
 
         $data = $this->readableData($node);
+        if ($this->canAccessNode($node)) {
+            $data['revisions'] = PublicReview::history($node, $this->isAdmin());
+        }
 
         // Dashboard Token 明文仅管理员/提交者可见（模型 hidden 默认不外泄）
         if ($this->canAccessNode($node)) {
@@ -285,8 +317,11 @@ class PublicNode extends BaseController
 
         // 非管理员不可修改 tag/排序/可见性（避免绕过审核或将节点伪装为官方）
         if (!$this->isAdmin()) {
-            unset($data['tag'], $data['sort'], $data['is_visible'], $data['public_fields'],
-                $data['dashboard_token'], $data['admin_secret'], $data['token_refresh_hours']);
+            // Legacy clients cannot write through to the approved directory entry.
+            if (!array_diff(array_keys($data), ['tag','sort','is_visible','public_fields','dashboard_token','admin_secret','token_refresh_hours'])) {
+                return success($this->readableData($node));
+            }
+            return $this->revise();
         }
 
         if (isset($data['server_port'])) {
@@ -341,7 +376,14 @@ class PublicNode extends BaseController
         }
 
         if (!empty($data)) {
-            $node->save($data);
+            try {
+                if (isset($data['server_addr']) && $data['server_addr'] !== $node->server_addr) {
+                    PublicNodeEndpoint::validateHost($data['server_addr']);
+                }
+                $node = PublicReview::edit($node, $data, $currentUser->username);
+            } catch (\DomainException $e) {
+                return error($e->getMessage(), 409);
+            }
         }
 
         AuditLogger::log('public_node', 'update', [
@@ -396,10 +438,12 @@ class PublicNode extends BaseController
             return error('权限不足', 403, null, 403);
         }
 
-        $query = PublicNodeModel::where('audit_status', 'pending')
-            ->order('id', 'asc');
-
-        return paginate($query->paginate($this->pageSize()));
+        $page = self::waiting()->order('id', 'asc')->paginate($this->pageSize());
+        $items = [];
+        foreach ($page->items() as $node) {
+            $items[] = $node->toArray() + ['revisions' => PublicReview::history($node, true)];
+        }
+        return success(['items' => $items, 'total' => $page->total(), 'page' => $page->currentPage(), 'pageSize' => $page->listRows()]);
     }
 
     /**
@@ -423,7 +467,11 @@ class PublicNode extends BaseController
 
         $service = new AiAuditService();
         try {
-            $result = $service->audit($node);
+            if (!PublicReview::pending($node) || (int) $this->request->post('revision', -1) !== (int) $node->review_seq) {
+                return error('待审版本已变化', 409);
+            }
+            $result = $service->audit(PublicReview::candidate($node));
+            PublicReview::advice($node, $result);
         } catch (\Throwable $e) {
             return error('AI 审核失败：' . $e->getMessage(), 500, null, 500);
         }
@@ -441,9 +489,14 @@ class PublicNode extends BaseController
             if ($action !== null) {
                 $remark = (string) ($result['ai']['reason'] ?? ($action === 'approve' ? 'AI 自动审核通过' : 'AI 自动审核拒绝'));
                 $newStatus = $action === 'approve' ? 'approved' : 'rejected';
-                $this->applyAuditDecision($node, $newStatus, $remark, $currentUser->id);
-                $applied = true;
-                $notify  = $this->notifyResult($node, $newStatus, $remark);
+                try {
+                    $event = PublicReview::decide($node, (int) $node->review_seq, $newStatus,
+                        mb_substr($remark, 0, 255), (int) $currentUser->id, 'AI / ' . $currentUser->username);
+                    $notify = ['event_id' => $event];
+                    $applied = true;
+                } catch (\DomainException $e) {
+                    return error($e->getMessage(), 409);
+                }
             }
         }
 
@@ -490,7 +543,7 @@ class PublicNode extends BaseController
 
         $currentUser = $this->request->currentUser;
 
-        $pending = PublicNodeModel::where('audit_status', 'pending')->count();
+        $pending = self::waiting()->count();
         if ((int) $pending === 0) {
             return success(['job_id' => null, 'total_pending' => 0], '暂无待审核节点');
         }
@@ -521,87 +574,92 @@ class PublicNode extends BaseController
      */
     public function approve(): Response
     {
-        if (!$this->isAdmin()) {
-            return error('权限不足', 403, null, 403);
-        }
-
-        $currentUser = $this->request->currentUser;
-        $node = PublicNodeModel::find($this->routeId());
-        if (!$node) {
-            return error('节点不存在', 404, null, 404);
-        }
-
-        $remark = (string) $this->request->post('audit_remark', '');
-        $node->save([
-            'audit_status' => 'approved',
-            'audit_remark' => $remark,
-            'audited_by'   => $currentUser->id,
-            'audited_at'   => date('Y-m-d H:i:s'),
-            'is_visible'   => 1,
-        ]);
-
-        $notify = $this->notifyResult($node, 'approved', $remark);
-
-        AuditLogger::log('public_node', 'approve', [
-            'user_id'     => $currentUser->id,
-            'user_name'   => $currentUser->username,
-            'target_type' => 'public_node',
-            'target_id'   => (string) $node->id,
-            'description' => '审核通过公共节点：' . $node->name,
-            'detail'      => ['notify' => $notify],
-        ]);
-
-        return success($node, '已通过');
+        return $this->decide('approved');
     }
 
-    /**
-     * 审核拒绝
-     * POST /admin/public-nodes/:id/reject  body: {audit_remark}
-     */
     public function reject(): Response
     {
-        if (!$this->isAdmin()) {
-            return error('权限不足', 403, null, 403);
-        }
-
-        $currentUser = $this->request->currentUser;
-        $node = PublicNodeModel::find($this->routeId());
-        if (!$node) {
-            return error('节点不存在', 404, null, 404);
-        }
-
-        $remark = (string) $this->request->post('audit_remark', '');
-        if ($remark === '') {
-            return error('请填写拒绝原因', 400);
-        }
-
-        $node->save([
-            'audit_status' => 'rejected',
-            'audit_remark' => $remark,
-            'audited_by'   => $currentUser->id,
-            'audited_at'   => date('Y-m-d H:i:s'),
-            'is_visible'   => 0,
-        ]);
-
-        $notify = $this->notifyResult($node, 'rejected', $remark);
-
-        AuditLogger::log('public_node', 'reject', [
-            'user_id'     => $currentUser->id,
-            'user_name'   => $currentUser->username,
-            'target_type' => 'public_node',
-            'target_id'   => (string) $node->id,
-            'description' => '审核拒绝公共节点：' . $node->name,
-            'detail'      => ['remark' => $remark, 'notify' => $notify],
-        ]);
-
-        return success($node, '已拒绝');
+        return $this->decide('rejected');
     }
 
-    /**
-     * 触发单节点检测（按 frp_type 区分深度：xfrp=TCP+API，frp=仅TCP）
-     * POST /admin/public-nodes/:id/check
-     * 手动检测强制立即判定（failure_threshold=1，跳过防抖动）
-     */
+    private static function waiting()
+    {
+        return PublicNodeModel::where(fn($q) => $q->where('audit_status','pending')->whereOr('review_pending',1));
+    }
+
+    private function decide(string $status): Response
+    {
+        if (!$this->isAdmin()) {
+            return error('权限不足', 403);
+        }
+        $node = PublicNodeModel::find($this->routeId());
+        if (!$node) {
+            return error('节点不存在', 404);
+        }
+        $actor = $this->request->currentUser;
+        $version = $this->request->post('revision');
+        if (!is_int($version)) {
+            return error('请刷新后确认审核版本', 409);
+        }
+        try {
+            $event = PublicReview::decide($node, $version, $status, trim((string) $this->request->post('audit_remark', '')),
+                (int) $actor->id, $actor->username);
+        } catch (\DomainException $e) {
+            $this->trace($node, 'decide_conflict', ['revision' => $version, 'reason' => $e->getMessage()]);
+            return error($e->getMessage(), 409);
+        }
+        $this->trace($node, $status, ['revision' => $version, 'event_id' => $event]);
+        return success(PublicNodeModel::find($node->id), '审核决定已保存');
+    }
+
+    public function revise(): Response
+    {
+        $node = PublicNodeModel::find($this->routeId());
+        $actor = $this->request->currentUser;
+        if (!$node || (int) $node->submitter_id !== (int) $actor->id) {
+            return error('只能修订本人提交的节点', 403);
+        }
+        $data = $this->request->post();
+        $version = $data['revision'] ?? null;
+        unset($data['revision']);
+        if (!is_int($version)) {
+            return error('请刷新后确认修订版本', 409);
+        }
+        try {
+            $seq = PublicReview::submit($node, $data, $version);
+        } catch (\DomainException $e) {
+            $this->trace($node, 'revise_conflict', ['revision' => $version, 'reason' => $e->getMessage()]);
+            return error($e->getMessage(), 409);
+        }
+        $this->trace($node, 'revise', ['revision' => $seq]);
+        return success(['revision' => $seq]);
+    }
+
+    public function withdraw(): Response
+    {
+        $node = PublicNodeModel::find($this->routeId());
+        if (!$node || !$this->canAccessNode($node)) {
+            return error('无权撤回此节点', 403);
+        }
+        try {
+            PublicReview::edit($node, ['is_visible' => 0, 'public_fields' => 0], $this->request->currentUser->username);
+        } catch (\DomainException $e) {
+            return error($e->getMessage(), 409);
+        }
+        $this->trace($node, 'withdraw', ['revision' => $node->review_seq]);
+        return success([], '已停止公开');
+    }
+
+    private function trace(PublicNodeModel $node, string $action, array $detail): void
+    {
+        $user = $this->request->currentUser;
+        AuditLogger::log('public_node', $action, [
+            'user_id' => $user->id, 'user_name' => $user->username, 'target_type' => 'public_node',
+            'target_id' => (string) $node->id, 'description' => $node->name . ' / ' . $action, 'detail' => $detail,
+            'status' => str_ends_with($action, '_conflict') ? 'failed' : 'success',
+        ]);
+    }
+
     public function check(): Response
     {
         $currentUser = $this->request->currentUser;
@@ -728,41 +786,6 @@ class PublicNode extends BaseController
     // 辅助方法
     // ------------------------------------------------------------------
 
-    /**
-     * 应用审核结论（通过/拒绝）
-     */
-    protected function applyAuditDecision(PublicNodeModel $node, string $status, string $remark, int $auditedBy): void
-    {
-        $node->save([
-            'audit_status' => $status,
-            'audit_remark' => $remark,
-            'audited_by'   => $auditedBy,
-            'audited_at'   => date('Y-m-d H:i:s'),
-            'is_visible'   => $status === 'approved' ? 1 : 0,
-        ]);
-    }
-
-    /**
-     * 通知提交者审核结果（入队异步发送，避免邮件/Webhook 阻塞请求）
-     * @return array {queued: bool, job_id: ?int}
-     */
-    protected function notifyResult(PublicNodeModel $node, string $status, string $remark): array
-    {
-        try {
-            $jobId = JobService::push(NotifyAuditResult::type(), [
-                'node_id' => (int) $node->id,
-                'result'  => $status,
-                'remark'  => $remark,
-            ]);
-            return ['queued' => true, 'job_id' => $jobId];
-        } catch (\Throwable $e) {
-            return ['queued' => false, 'job_id' => null, 'error' => $e->getMessage()];
-        }
-    }
-
-    /**
-     * 是否管理员（superadmin / admin）：可查看并管理所有公共节点、手动添加、审核
-     */
     protected function isAdmin(): bool
     {
         $user = $this->request->currentUser;
@@ -789,7 +812,7 @@ class PublicNode extends BaseController
     protected function canReadNode(PublicNodeModel $node): bool
     {
         $user = $this->request->currentUser;
-        return $user !== null;
+        return $this->canAccessNode($node) || ($user !== null && $node->is_visible && $node->audit_status === 'approved');
     }
 
     /** 保留后台只读目录权限，非管理员且非所有者不得借后台目录读取未公开的连接字段。 */
@@ -807,7 +830,7 @@ class PublicNode extends BaseController
         }
         $data['dashboard_url'] = ($fields & PublicFields::DASHBOARD)
             ? PublicFields::dashboard((string) $node->dashboard_url) : '';
-        unset($data['api_base_url'], $data['api_user'], $data['submitter_email'], $data['submitter_ip'],
+        unset($data['review_pending'], $data['review_seq'], $data['api_base_url'], $data['api_user'], $data['submitter_email'], $data['submitter_ip'],
             $data['submitter_contact'], $data['audit_remark']);
         return $data;
     }

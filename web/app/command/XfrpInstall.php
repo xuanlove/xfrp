@@ -538,6 +538,54 @@ class XfrpInstall extends Command
         )");
 
         $rolloutId = $driver === 'sqlite' ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY';
+        $publicTable = $prefix . 'public_nodes';
+        $reviewFields = $driver === 'sqlite'
+            ? $pdo->query("PRAGMA table_info({$publicTable})")->fetchAll(\PDO::FETCH_COLUMN, 1)
+            : $pdo->query("SHOW COLUMNS FROM {$publicTable}")->fetchAll(\PDO::FETCH_COLUMN);
+        foreach (['review_seq', 'review_pending'] as $field) {
+            if (!in_array($field, $reviewFields, true)) {
+                $pdo->exec("ALTER TABLE {$publicTable} ADD COLUMN {$field} INTEGER NOT NULL DEFAULT 0");
+            }
+        }
+        $pdo->exec("CREATE TABLE IF NOT EXISTS {$prefix}public_probes (
+          node_id BIGINT NOT NULL,
+          checked_at BIGINT NOT NULL,
+          sample_id CHAR(16) NOT NULL,
+          reachable INTEGER NOT NULL,
+          PRIMARY KEY (node_id, checked_at, sample_id)
+        )");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS {$prefix}public_revisions (
+          node_id BIGINT NOT NULL,
+          revision INTEGER NOT NULL,
+          before_json TEXT NOT NULL,
+          after_json TEXT NOT NULL,
+          status VARCHAR(20) NOT NULL,
+          submitted_by BIGINT,
+          submitted_at VARCHAR(20) NOT NULL,
+          ai_json TEXT,
+          reviewer VARCHAR(100),
+          decided_at VARCHAR(20),
+          remark TEXT,
+          PRIMARY KEY (node_id, revision)
+        )");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS {$prefix}notification_attempts (
+          id {$rolloutId},
+          event_id CHAR(32) NOT NULL,
+          event_type VARCHAR(40) NOT NULL,
+          node_id BIGINT NOT NULL,
+          channel VARCHAR(16) NOT NULL,
+          attempt_no INTEGER NOT NULL,
+          destination CHAR(64) NOT NULL,
+          payload_json TEXT NOT NULL,
+          state VARCHAR(20) NOT NULL,
+          detail VARCHAR(160) NOT NULL,
+          created_at VARCHAR(20) NOT NULL,
+          started_at BIGINT,
+          finished_at VARCHAR(20),
+          operator_name VARCHAR(100) NOT NULL,
+          job_id BIGINT,
+          UNIQUE (event_id, channel, attempt_no)
+        )");
         $pdo->exec("CREATE TABLE IF NOT EXISTS {$prefix}rollout_groups (
           id {$rolloutId},
           name VARCHAR(80) NOT NULL UNIQUE,
@@ -737,7 +785,7 @@ class XfrpInstall extends Command
      */
     private function verifyResult(\PDO $pdo, Output $output): void
     {
-        $tables = ['xfrp_users', 'xfrp_nodes', 'xfrp_node_stats', 'xfrp_node_configs', 'xfrp_public_nodes', 'xfrp_public_node_configs', 'xfrp_audit_logs', 'xfrp_invite_codes', 'xfrp_settings', 'xfrp_jobs', 'xfrp_node_stats_daily', 'xfrp_ops_signals', 'xfrp_rollouts', 'xfrp_rollout_groups', 'xfrp_rollout_nodes'];
+        $tables = ['xfrp_users', 'xfrp_nodes', 'xfrp_node_stats', 'xfrp_node_configs', 'xfrp_public_nodes', 'xfrp_public_node_configs', 'xfrp_audit_logs', 'xfrp_invite_codes', 'xfrp_settings', 'xfrp_jobs', 'xfrp_node_stats_daily', 'xfrp_ops_signals', 'xfrp_rollouts', 'xfrp_rollout_groups', 'xfrp_rollout_nodes', 'xfrp_public_probes', 'xfrp_public_revisions', 'xfrp_notification_attempts'];
 
         $output->info('');
         $output->info('表结构验证：');

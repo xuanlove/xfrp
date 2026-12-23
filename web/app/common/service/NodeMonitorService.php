@@ -7,7 +7,6 @@ use app\common\model\Node as NodeModel;
 use app\common\model\NodeStat as NodeStatModel;
 use app\common\model\NodeStatsDaily as NodeStatsDailyModel;
 use think\facade\Db;
-use think\facade\Log;
 
 /**
  * 节点可用性监控服务
@@ -68,7 +67,7 @@ class NodeMonitorService
 
         // 状态更新 + 快照写入放同一事务：避免出现「节点已标记离线但快照仍记在线」
         // 的中间态（任一步失败整体回滚，下轮检测重新判定）。
-        Db::transaction(function () use ($node, $newStatus, $failures, $result) {
+        Db::transaction(function () use ($node, $newStatus, $failures, $result, $old, $config, $changed) {
             $node->save([
                 'status'         => $newStatus,
                 'last_check_at'  => date('Y-m-d H:i:s'),
@@ -78,12 +77,10 @@ class NodeMonitorService
 
             // 写入统计快照（以生效状态记录，保证可用率与列表状态一致）
             $this->recordSnapshot($node, $result, $newStatus);
+            if ($changed && $config['notify_enabled'] && $old !== 'unknown') {
+                NotificationLog::status($node, $old, $newStatus);
+            }
         });
-
-        // 状态变更通知（healthy/degraded 之间的小变化不通知，只通知上下线；unknown 首检不告警）
-        if ($changed && $config['notify_enabled'] && $old !== 'unknown') {
-            $this->notifyStatusChange($node, $old, $newStatus);
-        }
 
         return [
             'id'             => (int) $node->id,
@@ -379,60 +376,4 @@ class NodeMonitorService
         ]);
     }
 
-    /**
-     * 状态变更 Webhook 通知（上下线告警）
-     * 复用 notify_webhook 配置；通知失败不影响监控流程。
-     */
-    protected function notifyStatusChange(NodeModel $node, string $oldStatus, string $newStatus): void
-    {
-        try {
-            $config = (new SettingService())->getNotifyConfig();
-            if (!$config['webhook_enabled'] || $config['webhook_url'] === '') {
-                return;
-            }
-
-            $payload = json_encode([
-                'event'       => 'node_status_change',
-                'node'        => [
-                    'id'       => (int) $node->id,
-                    'name'     => (string) $node->name,
-                    'tag'      => (string) $node->tag,
-                    'region'   => (string) ($node->region ?? ''),
-                    'addr'     => (string) $node->server_addr . ':' . (string) $node->server_port,
-                ],
-                'old_status'  => $oldStatus,
-                'new_status'  => $newStatus,
-                'occurred_at' => date('Y-m-d H:i:s'),
-            ], JSON_UNESCAPED_UNICODE);
-
-            $ch = curl_init($config['webhook_url']);
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_POST           => true,
-                CURLOPT_POSTFIELDS     => $payload,
-                CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
-                CURLOPT_TIMEOUT        => 5,
-                CURLOPT_CONNECTTIMEOUT => 3,
-            ] + HttpClientSecurity::tlsOptions());
-            $raw      = curl_exec($ch);
-            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            $err      = curl_error($ch);
-            if (PHP_MAJOR_VERSION < 8) {
-                curl_close($ch);
-            }
-            if ($raw === false || $httpCode >= 400) {
-                Log::error(sprintf(
-                    '监控 Webhook 通知失败（node=%s %s→%s）：HTTP %d，%s',
-                    (string) $node->name,
-                    $oldStatus,
-                    $newStatus,
-                    $httpCode,
-                    $err ?: '响应异常'
-                ));
-            }
-        } catch (\Throwable $e) {
-            // 通知失败不影响监控主流程，但必须留痕可查
-            Log::error('监控 Webhook 通知异常：' . $e->getMessage());
-        }
-    }
 }

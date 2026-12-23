@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 公共节点详情（只读）
-// 所有登录用户可查看任意公共节点完整信息；编辑/配置仅限管理员或提交者
+import RevisionHistory from './RevisionHistory.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Edit, Setting, CopyDocument } from '@element-plus/icons-vue'
@@ -107,12 +107,14 @@ onMounted(loadNode)
             >
               配置
             </el-button>
-            <el-button type="primary" size="small" plain :icon="Edit" @click="router.push(`/public-nodes/${nodeId}/edit`)">
+            <el-button v-if="isAdmin" type="primary" size="small" plain :icon="Edit" @click="router.push(`/public-nodes/${nodeId}/edit`)">
               编辑
             </el-button>
           </div>
         </div>
       </template>
+
+      <RevisionHistory v-if="node && canManage" :node="node" :owner="!!isOwner" manage @changed="loadNode" />
 
       <ConfigDeploymentStatus v-if="canManage && node?.frp_type === 'xfrp'"
         :node-id="nodeId" public-node :refresh-key="statusRefresh" />

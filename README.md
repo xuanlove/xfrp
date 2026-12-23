@@ -48,7 +48,7 @@ XFrp 基于 [frp](https://github.com/fatedier/frp) **二次开发**，保留原�
 - JWT + 黑名单撤销、2FA TOTP、图形验证码
 - 异步任务队列（健康巡检 / AI 审核 / Token 刷新 / 通知派发）
 - Dashboard Token 自动刷新（`token_refresh_hours`）
-- 邮件 + Webhook 通知（节点状态变更、审核结果）
+- 审核结果邮件和 Webhook、节点状态 Webhook、投递记录与可选签名
 
 ### 管理前端（Vue 3 + Element Plus）
 - 节点管理 / 配置编辑（TOML 双向转换）/ 用户 / 审计 / 邀请码 / 系统设置
@@ -413,7 +413,8 @@ return ['probes' => [12 => ['name' => 'ops-echo', 'port' => 26001]]];
 
 | 模块 | 关键端点 |
 |------|---------|
-| 公共节点 | `/admin/public-nodes` 系列 CRUD + `/pending` + `/:id/approve` `/reject` `/check` + `/audit/ai` |
+| 公共节点 | `/admin/public-nodes` 支持 `?mine=1`、`/pending`，按节点 ID 追加 `/revisions`、`/withdraw`、`/approve`、`/reject`、`/ai-audit`、`/check` |
+| 通知投递 | GET `/admin/notifications?event_id=...`，POST `/admin/notifications/test` 或 `/admin/notifications/:id/resend`，均需明确确认 `confirm=true` |
 | 用户 | `/admin/users` CRUD + 软禁用 |
 | 邀请码 | `/admin/invite-codes` `/batch` `/cleanup` |
 | 审计 | `/admin/audit-logs` 多维度筛选 |
@@ -477,19 +478,39 @@ return ['probes' => [12 => ['name' => 'ops-echo', 'port' => 26001]]];
 
 > 两个 Token 都使用 `hash_equals()` 防时序攻击；都 AES-256-GCM 加密存储；鉴权通过后节点对象注入到 `$request->currentNode`。
 
-### Webhook 通知 payload（`notify_webhook_enabled=1`）
+### 公共目录质量与修订
+
+访问公共节点目录，按“近期可用”筛选，或请求 `GET /api/public/nodes?status=recent`。该条件在分页前执行。列表和详情中的 `quality` 含最后检查时间、当前巡检间隔以及 `day`（24 小时）和 `week`（7 天）两组滚动统计。自营精选节点仍使用原有的独立监控。
+
+- 巡检从平台发起 TCP 检测。可达率等于可达次数除以有效检查次数。Dashboard 降级但 TCP 成功仍算可达。未执行或目标无法安全解析时不记为 TCP 失败。无样本显示“—”。访客本地网络延迟、协议兼容和业务收发请另行试连。
+- 覆盖率按当前间隔将最近 24 小时或 7 天划分为时段，计算有有效样本的时段占比，末尾不足一个间隔按一段计。同一时段的多次有效检查计入可达率，但只覆盖一段。新节点没有历史样本时显示等待巡检，启用监控前的空白不会补成成功或故障。
+- “近期可用”要求监控开启、当前在线、没有连续失败，最近两个巡检间隔内有有效样本，且 24 小时至少 3 个有效样本、覆盖率 ≥ 80%、可达率 ≥ 90%。离线和恢复沿用连续失败阈值。公共节点连接只允许公网目标，解析结果在发起请求前再次核对。自营节点仍允许内网部署。
+- 已登录用户在公共节点列表选择“只看我的提交”，进入详情查看修订记录、驳回原因和处理时间。修订范围为名称、地区、国家、地址、端口、计费、带宽和描述。待审时保留已发布版本，驳回不会替换旧版。审核通过后若更换地址或端口，将清空旧巡检记录和敏感字段的公开授权，管理员应重新核实后再授权。管理凭据不写入版本差异。
+- 提交修订、审批和 AI 审核要传当前 `revision`（详情的 `review_seq`，升级前记录初始值为 0）。冲突返回 409，请刷新核对。管理员能查看版本差异和 AI 建议，自动审核仍受现有策略及技术验证约束。撤回公开会立即隐藏条目、撤销公开字段并取消待审版本。已发布节点被隐藏后，批准后续修订不会自行恢复其公开状态。
+
+### 通知、回执与 Webhook 签名
+
+升级前备份数据库、配置、安装锁，暂停旧 Worker 和调度。在 Web 目录执行 `php think xfrp:install --upgrade`，启动新版 `php think xfrp:queue-work`，再恢复调度。旧通知任务保留原处理方式。新审核事件按邮件、Webhook 分渠道入队，节点状态变化通过 Webhook 通知。未开启的渠道只记为跳过。管理员在“通知投递”按事件编号查看各次回执，超级管理员可以向自己的账户邮箱或已保存的回调地址测试投递。
+
+| 状态 | 如何处理 |
+| --- | --- |
+| 任务完成 | 队列已处理这条投递，继续查看该渠道的回执。 |
+| 对端已接受 | Webhook 收到 HTTP 2xx，或 SMTP 已接受邮件。仍需接收方确认业务处理或最终入箱。 |
+| 未接受 | 查看 HTTP / SMTP 拒收状态或检查渠道配置。更换回调地址后，旧事件不会投递到新地址。 |
+| 投递不确定 | 网络超时或发送后未写回结果。Worker 重启后不会自动重发。先核对接收端记录，确需补发时由超级管理员确认，沿用事件编号并新增一次投递记录。没有回执且任务异常中止时至少等待 90 秒。 |
+
+Webhook 兼容原有 JSON 字段。每次投递均附 `X-XFrp-Event-ID`，接收端应按该值幂等处理。示例内容如下。
 
 ```json
-// 节点状态变更（monitor / heartbeat）
-{ "event": "node_status_change", "node_id": 1, "name": "node-1",
-  "old_status": "healthy", "new_status": "down", "changed_at": "..." }
-
-// 公共节点审核结果
-{ "event": "node_audit_result", "result": "approved", "remark": "...", "audited_at": "...",
-  "node": { "id": 42, "name": "...", "frp_type": "xfrp", ... } }
+{"event":"node_status_change","node":{"id":1,"name":"node-1","tag":"private","region":"","addr":"example.org:7000"},"old_status":"healthy","new_status":"down","occurred_at":"2026-12-23 12:00:00"}
 ```
 
-> 监听端建议用 HMAC 签名验证来源（XFrp 当前未带签名，**生产建议在反向代理层加 IP 白名单或 BasicAuth**）。
+公共节点状态事件名为 `public_node_status_change`，节点信息另含 `frp_type`。审核结果用 `node_audit_result`，包含 `node`、`result`、`remark`、`audited_at`。测试事件名为 `notification_test`。
+
+1. 默认不设置 `XFRP_WEBHOOK_SECRET`，旧端可继续按原 JSON 处理。先在 HTTPS 接收端增加验签能力，约定同一随机密钥。
+2. 在 Web 和 Worker 所用的私有 `.env` 中设置 `XFRP_WEBHOOK_SECRET`，重启 Worker。不要把密钥放入 URL 或提交到仓库。
+3. 发送端额外提供 `X-XFrp-Timestamp`（Unix 秒）和 `X-XFrp-Signature`。接收端以时间戳、事件编号、原始 HTTP 请求体用英文句点连接，计算 HMAC-SHA256 小写十六进制值，加前缀 `sha256=` 后做恒定时间比较。不要重新序列化 JSON。建议拒绝超出 5 分钟的时间戳并保存已处理事件编号。
+4. 测试投递并核对接收端日志。确认所有 Worker 均已切换，再在接收端强制要求签名。定时清理命令按审计保留期清理历史投递，并清理 7 天以前的巡检明细。
 
 ### RBAC 权限模型
 
@@ -497,7 +518,10 @@ return ['probes' => [12 => ['name' => 'ops-echo', 'port' => 26001]]];
 
 | 操作 | super | admin | operator | viewer |
 |------|:---:|:---:|:---:|:---:|
-| 节点 / 公共节点 CRUD / 检测 | ✓ | ✓ | ✓ | ✗ |
+| 自营节点管理与检测 | ✓ | ✓ | ✓ | ✗ |
+| 公共目录提交、本人修订与撤回 | ✓ | ✓ | ✓ | ✓ |
+| 社区审核和投递记录 | ✓ | ✓ | ✗ | ✗ |
+| 测试投递与人工补发 | ✓ | ✗ | ✗ | ✗ |
 | 配置下发 / 校验 / reload / 回滚 | ✓ | ✓ | ✗ | ✗ |
 | 用户管理 | ✓ | ✓ | ✗ | ✗ |
 | 修改用户角色 | ✓ | ✗ | ✗ | ✗ |
@@ -649,6 +673,9 @@ v0.70.1 引入**双 Token 分离**，避免签名密钥与心跳密钥共用导�
 | `xfrp_node_stats` | 心跳 / 检测产生的统计快照（超过保留期由 `xfrp:cleanup` 聚合后删除） |
 | `xfrp_node_stats_daily` | 统计日聚合（`xfrp:cleanup` 生成，按节点+日记录检测数/健康数/延迟累加，供长周期可用率查询） |
 | `xfrp_node_configs` | 配置版本历史（JSON + TOML、操作者、IP、应用状态，含 v1） |
+| `xfrp_public_probes` | 公共目录有效 TCP 巡检样本 |
+| `xfrp_public_revisions` | 提交快照、AI 建议和审核决定 |
+| `xfrp_notification_attempts` | 事件编号、渠道、任务、每次投递结果与补发操作人 |
 | `xfrp_public_nodes` | 公共节点目录（手动 / 社区提交 + 审核状态 + `frp_type` 区分官方 frp / XFrp） |
 | `xfrp_invite_codes` | 邀请码（unused / used / expired） |
 | `xfrp_settings` | 系统设置（key-value，含描述） |

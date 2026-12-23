@@ -67,6 +67,8 @@ jobs:
       - run: bash -n web/public/install.sh
       - run: python3 web/tests/xfrp_smoke.py
       - run: python3 web/tests/quick_config_smoke.py
+      - name: Verify directory and delivery receipts on SQLite
+        run: python3 -u web/tests/directory_smoke.py
       - name: Verify staged rollouts with five relays on SQLite
         run: python3 -u web/tests/rollout_smoke.py
       - run: make -C frp e2e
@@ -139,6 +141,11 @@ jobs:
         run: |
           go build -mod=readonly -tags 'frps,noweb' -o bin/frps ./cmd/frps
           go build -mod=readonly -tags 'frpc,noweb' -o bin/frpc ./cmd/frpc
+      - name: Verify directory and delivery receipts on MySQL 8.4
+        run: python3 -u web/tests/directory_smoke.py
+        env:
+          XFRP_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          XFRP_TEST_MYSQL_PASSWORD: xfrp-ci-fixture
       - name: Verify staged rollouts with five relays on MySQL 8.4
         run: python3 -u web/tests/rollout_smoke.py
         env:

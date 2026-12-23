@@ -77,6 +77,8 @@ Route::group('public-nodes', function () {
     Route::get(':id', 'PublicNode/read');
     Route::put(':id', 'PublicNode/update');
     Route::delete(':id', 'PublicNode/delete');
+    Route::post(':id/revisions', 'PublicNode/revise');
+    Route::post(':id/withdraw', 'PublicNode/withdraw');
     Route::post(':id/approve', 'PublicNode/approve');
     Route::post(':id/reject', 'PublicNode/reject');
     Route::post(':id/check', 'PublicNode/check');
@@ -102,6 +104,12 @@ Route::group('invite-codes', function () {
 })->pattern(['id' => '\d+'])->completeMatch(true);
 
 // 系统设置（仅 superadmin）
+Route::group('notifications', function () {
+    Route::get('', 'Notification/index');
+    Route::post('test', 'Notification/deliver');
+    Route::post(':id/resend', 'Notification/deliver');
+})->pattern(['id' => '\d+'])->completeMatch(true);
+
 Route::group('settings', function () {
     Route::get('', 'Setting/index');
     Route::put('', 'Setting/update');

@@ -32,7 +32,8 @@ class JobService
         'public_node_recheck' => \app\common\job\PublicNodeRecheck::class,
         'public_node_auto_audit_batch'  => PublicNodeAutoAuditBatch::class,
         'public_node_auto_audit'        => PublicNodeAutoAudit::class,
-        'notify_audit_result'           => NotifyAuditResult::class,
+        'notify_audit_result'           => NotifyAuditResult::class, // pre-upgrade jobs
+        'notification_delivery'         => \app\common\job\NotificationDelivery::class,
         'node_health_check_batch'       => NodeHealthCheckBatch::class,
         'public_node_health_check_batch'=> PublicNodeHealthCheckBatch::class,
         'dashboard_token_refresh_batch' => DashboardTokenRefreshBatch::class,
@@ -189,6 +190,8 @@ class JobService
             pcntl_alarm($timeout);
         }
         try {
+            // A long-lived worker must see the current monitor and notification settings.
+            SettingService::flushCache();
             $result = $handler->handle($job->payload, $job);
             self::checkDeadline($job);
             return $result;
