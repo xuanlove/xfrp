@@ -277,9 +277,28 @@ final class PhaseOneTest extends TestCase
         $pdo->exec("INSERT INTO xfrp_public_nodes(name, server_addr, is_visible) VALUES ('hidden','fixture.invalid',0),('visible','fixture.invalid',1)");
         $pdo->exec("INSERT INTO xfrp_nodes(name, server_addr, api_base_url, api_password_encrypted, node_token_encrypted, is_public)
             VALUES ('published', 'fixture.invalid', '', '', '', 1)");
+        $pdo->exec("INSERT INTO xfrp_nodes(name, tag, owner_id, server_addr, api_base_url, api_password_encrypted, node_token_encrypted)
+            VALUES ('old-official', 'official', 42, 'fixture.invalid', '', '', '')");
+        $pdo->exec("INSERT INTO xfrp_public_nodes(name, server_addr, token, delete_time) VALUES
+            ('removed-entry', 'fixture.invalid', 'private-fixture', '2026-01-01 00:00:00')");
+        $pdo->exec("UPDATE xfrp_public_nodes SET token='private-fixture' WHERE name='visible'");
+        $preview = new \ReflectionMethod(XfrpInstall::class, 'publicationPlan');
+        $out = new Output('buffer');
+        $pdo->exec('PRAGMA query_only = ON');
+        $preview->invoke(new XfrpInstall(), $pdo, 'sqlite', $out);
+        $text = $out->fetch();
+        foreach (['published', '"visible"', 'old-official', '所有者 #42', '停止匿名拉取'] as $expected) {
+            self::assertStringContainsString($expected, $text);
+        }
+        foreach (['"hidden"', 'removed-entry', 'private-fixture', 'fixture.invalid'] as $excluded) {
+            self::assertStringNotContainsString($excluded, $text);
+        }
+        $pdo->exec('PRAGMA query_only = OFF');
         $migrate = new \ReflectionMethod(XfrpInstall::class, 'migrate');
         $migrate->invoke(new XfrpInstall(), $pdo, 'sqlite', new Output('buffer'));
-        self::assertSame(15, $pdo->query('SELECT public_fields FROM xfrp_nodes')->fetchColumn());
+        self::assertSame(15, $pdo->query("SELECT public_fields FROM xfrp_nodes WHERE name='published'")->fetchColumn());
+        self::assertSame(0, $pdo->query("SELECT public_fields FROM xfrp_nodes WHERE name='old-official'")->fetchColumn());
+        self::assertSame(0, $pdo->query("SELECT public_fields FROM xfrp_public_nodes WHERE name='removed-entry'")->fetchColumn());
         self::assertSame(15, $pdo->query("SELECT public_fields FROM xfrp_public_nodes WHERE name='visible'")->fetchColumn());
         self::assertSame(0, $pdo->query("SELECT public_fields FROM xfrp_public_nodes WHERE name='hidden'")->fetchColumn());
         $pdo->exec('UPDATE xfrp_nodes SET public_fields=1');

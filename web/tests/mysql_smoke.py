@@ -156,8 +156,17 @@ def main():
             sql("ALTER TABLE xfrp_public_nodes DROP COLUMN public_fields", schema)
             sql("ALTER TABLE xfrp_jobs DROP INDEX idx_jobs_recheck, DROP COLUMN recheck_key", schema)
             sql("DROP TABLE xfrp_ops_signals", schema)
+            sql("INSERT INTO xfrp_public_nodes(name, server_addr, submitter_id, dashboard_token) "
+                "SELECT 'preview-example', 'example.invalid', id, 'preview-private-token' FROM xfrp_users", schema)
+            preview = php("think", "xfrp:install", "--upgrade", "--preview-public")
+            assert "preview-example" in preview and "提交者 #" in preview
+            assert "example.invalid" not in preview and "preview-private-token" not in preview
+            assert not sql("SHOW COLUMNS FROM xfrp_public_nodes LIKE 'public_fields'", schema)
+            assert not sql("SHOW TABLES LIKE 'xfrp_ops_signals'", schema)
+            print("MySQL read-only publication preview and redaction passed")
             for _ in range(2):
                 php("think", "xfrp:install", "--upgrade")
+            assert sql("SELECT public_fields FROM xfrp_public_nodes WHERE name='preview-example'", schema) == "15"
             assert sql("SHOW COLUMNS FROM xfrp_users LIKE 'totp_secret'", schema).startswith("totp_secret\t")
             assert sql("SELECT username FROM xfrp_users", schema) == "fixture-admin"
             print("MySQL repeated upgrade and account preservation passed")
