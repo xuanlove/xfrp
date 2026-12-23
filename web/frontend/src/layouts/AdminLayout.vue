@@ -8,6 +8,7 @@ import {
   Odometer,
   List,
   Share,
+  SetUp,
   User,
   Document,
   ArrowDown,
@@ -178,6 +179,10 @@ onMounted(() => {
         <el-menu-item index="/nodes">
           <el-icon><IconMenu /></el-icon>
           <template #title>节点管理</template>
+        </el-menu-item>
+        <el-menu-item v-if="auth.isAdmin || auth.isSuperAdmin" index="/rollouts">
+          <el-icon><SetUp /></el-icon>
+          <template #title>分批变更</template>
         </el-menu-item>
         <el-menu-item index="/public-nodes">
           <el-icon><Share /></el-icon>

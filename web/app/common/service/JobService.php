@@ -27,6 +27,7 @@ class JobService
 {
     /** 任务类型 => 处理器映射 */
     public const HANDLERS = [
+        'rollout_step' => \app\common\job\RolloutStep::class,
         'node_recheck' => \app\common\job\NodeRecheck::class,
         'public_node_recheck' => \app\common\job\PublicNodeRecheck::class,
         'public_node_auto_audit_batch'  => PublicNodeAutoAuditBatch::class,

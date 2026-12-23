@@ -334,6 +334,27 @@ CREATE TABLE IF NOT EXISTS `xfrp_settings` (
 -- 9. 异步任务队列表（批量 AI 审核 / 通知等耗时任务）
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `xfrp_jobs`;
+CREATE TABLE IF NOT EXISTS xfrp_rollout_groups (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(80) NOT NULL UNIQUE,
+  node_ids TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS xfrp_rollouts (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(100) NOT NULL,
+  author VARCHAR(100) NOT NULL,
+  created_at VARCHAR(20) NOT NULL,
+  state VARCHAR(24) NOT NULL,
+  revision INTEGER NOT NULL,
+  context_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS xfrp_rollout_nodes (
+  plan_id BIGINT NOT NULL,
+  node_id BIGINT NOT NULL,
+  record_json LONGTEXT NOT NULL,
+  PRIMARY KEY (plan_id, node_id)
+);
+
 CREATE TABLE IF NOT EXISTS xfrp_ops_signals (
   signal_key VARCHAR(80) NOT NULL PRIMARY KEY,
   value_json TEXT NOT NULL

@@ -57,6 +57,15 @@ Route::group('nodes', function () {
     Route::post(':id/config/rollback', 'NodeConfig/rollback');
 })->pattern(['id' => '\d+'])->completeMatch(true);
 
+Route::group('rollouts', function () {
+    Route::get('', 'Rollout/index');
+    Route::post('', 'Rollout/create');
+    Route::post('groups', 'Rollout/group');
+    Route::delete('groups/:id', 'Rollout/removeGroup');
+    Route::get(':id', 'Rollout/read');
+    Route::post(':id/actions', 'Rollout/act');
+})->pattern(['id' => '\d+'])->completeMatch(true);
+
 // 公共节点目录
 Route::group('public-nodes', function () {
     Route::get('', 'PublicNode/index');

@@ -83,11 +83,13 @@ final class ConfigDeployment
         string $secret,
         array $config,
         ?int $rollbackVersion = null,
-        ?int $baseVersion = null
+        ?int $baseVersion = null,
+        ?\Closure $reserveRollout = null
     ): array {
         $history = $node instanceof PublicNode ? PublicNodeConfig::class : NodeConfig::class;
         $nodeClass = $node::class;
-        $attempt = Db::transaction(function () use ($node, $nodeClass, $history, $operator, $clientIp, $config, $rollbackVersion, $baseVersion) {
+        $transaction = $reserveRollout === null ? static fn($fn) => Db::transaction($fn) : RolloutPlan::write(...);
+        $attempt = $transaction(function () use ($node, $nodeClass, $history, $operator, $clientIp, $config, $rollbackVersion, $baseVersion, $reserveRollout) {
             self::lockNode($node);
             $current = $nodeClass::find($node->id);
             if (!$current || (int) $current->config_version !== ($baseVersion ?? (int) $node->config_version)) {
@@ -103,11 +105,21 @@ final class ConfigDeployment
             $published = self::publishedConfig($current);
             $previous = $published['config'];
             unset($previous['xfrpConfigVersion'], $config['xfrpConfigVersion']);
-            $desired = self::mergeDesired($previous, $config, $rollbackVersion !== null);
+            // Reserve the exact history entry and the rollout receipt in one transaction.
+            // Rollbacks of a port range must not reset unrelated settings.
+            $version = max((int) $current->config_version, (int) ($last->version ?? 0)) + 1;
+            if ($reserveRollout !== null) {
+                if (!$current instanceof Node || array_keys($config) !== ['allowPorts']
+                    || $version !== $baseVersion + 1 || $published['version'] !== $baseVersion) {
+                    throw new \DomainException('批量变更基准版本不一致');
+                }
+                $reserveRollout($current, $version);
+            }
+            $desired = self::mergeDesired($previous, $config, $rollbackVersion !== null && $reserveRollout === null);
 
             return $history::create([
                 'node_id' => $node->id,
-                'version' => max((int) $current->config_version, (int) ($last->version ?? 0)) + 1,
+                'version' => $version,
                 'config_json' => json_encode($desired, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
                 'config_toml' => (new ConfigCompiler())->jsonToToml($desired),
                 'operator_id' => $operator->id,
@@ -124,7 +136,8 @@ final class ConfigDeployment
         $error = '';
         $restartRequested = false;
         try {
-            $result = $client->updateAdminConfig($config, $secret, $version)['data'] ?? [];
+            $wire = $reserveRollout === null ? $config : ['allowPorts' => $config['allowPorts']];
+            $result = $client->updateAdminConfig($wire, $secret, $version)['data'] ?? [];
             if ((int) ($result['version'] ?? 0) !== $version || ($result['reload']['applied'] ?? false) !== true) {
                 throw new \RuntimeException('节点未确认配置版本');
             }
@@ -137,7 +150,7 @@ final class ConfigDeployment
                 }
             }
 
-            Db::transaction(function () use ($node, $nodeClass, $history, $attempt, $version, $config, $requiresRestart): void {
+            $transaction(function () use ($node, $nodeClass, $history, $attempt, $version, $config, $requiresRestart): void {
                 self::lockNode($node);
                 if ((int) $history::where('node_id', $node->id)->max('version') !== $version) {
                     throw new \DomainException('节点已有更新的配置下发记录');

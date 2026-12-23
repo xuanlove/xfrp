@@ -66,6 +66,12 @@ const router = createRouter({
           meta: { title: '任务中心', roles: ['superadmin', 'admin', 'operator'] },
         },
         {
+          path: 'rollouts',
+          name: 'Rollouts',
+          component: () => import('@/views/node/Rollouts.vue'),
+          meta: { title: '分批变更', roles: ['superadmin', 'admin'] },
+        },
+        {
           path: 'nodes',
           name: 'NodeList',
           component: () => import('@/views/node/NodeList.vue'),
